@@ -14,11 +14,12 @@ import re
 import threading
 import time
 
-from evidencerag.config import RetrievalMode, Settings
+from evidencerag.config import RetrievalChoice, Settings
 from evidencerag.embeddings.base import Embedder
 from evidencerag.errors import ValidationError
 from evidencerag.models import ChunkRecord, DocumentRecord, RetrievalResult, RetrievedChunk
 from evidencerag.retrieval.bm25 import BM25Index, reciprocal_rank_fusion
+from evidencerag.retrieval.router import choose_retrieval_mode
 from evidencerag.storage.repository import MetadataRepository
 from evidencerag.storage.vector_store import VectorStore
 
@@ -78,7 +79,7 @@ class Retriever:
         collection: str,
         doc_ids: list[str] | None = None,
         top_k: int | None = None,
-        mode: RetrievalMode | None = None,
+        mode: RetrievalChoice | None = None,
         owner_id: str | None = None,
     ) -> RetrievalResult:
         """``owner_id`` limits the search to one user's documents (always set by the API)."""
@@ -92,7 +93,13 @@ class Retriever:
             )
         validate_collection(collection)
         top_k = top_k or self._settings.top_k
-        mode = mode or self._settings.retrieval_mode
+        requested = mode or self._settings.retrieval_mode
+        mode_reason = None
+        if requested == "auto":
+            route = choose_retrieval_mode(query)
+            mode, mode_reason = route.mode, route.reason
+        else:
+            mode = requested
         timings: dict[str, float] = {}
 
         t0 = time.perf_counter()
@@ -100,7 +107,8 @@ class Retriever:
         timings["scope_ms"] = (time.perf_counter() - t0) * 1000
         if not docs:
             return RetrievalResult(
-                query=query, mode=mode, top_k=top_k, chunks=[], searched_documents=0, latency_ms=timings
+                query=query, mode=mode, mode_requested=requested, mode_reason=mode_reason, top_k=top_k, chunks=[],
+                searched_documents=0, latency_ms=timings,
             )
         docs_by_id = {d.doc_id: d for d in docs}
         scope_ids = list(docs_by_id)
@@ -176,6 +184,8 @@ class Retriever:
         return RetrievalResult(
             query=query,
             mode=mode,
+            mode_requested=requested,
+            mode_reason=mode_reason,
             top_k=top_k,
             chunks=chunks,
             searched_documents=len(docs),

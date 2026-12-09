@@ -181,7 +181,9 @@ class RetrievedChunk(BaseModel):
 
 class RetrievalResult(BaseModel):
     query: str
-    mode: str
+    mode: str  # the method actually used
+    mode_requested: str | None = None  # "auto" when the router chose ``mode``
+    mode_reason: str | None = None  # the router's one-sentence explanation
     top_k: int
     chunks: list[RetrievedChunk]
     searched_documents: int

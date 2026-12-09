@@ -100,3 +100,17 @@ def test_rate_limit(client):
     codes = [client.post("/api/retrieve", json={"question": "q"}, headers={"x-evidencerag-client": "abuser"}).status_code
              for _ in range(22)]
     assert codes.count(429) == 2
+
+
+def test_auto_retrieval_reports_the_chosen_method_and_model(client):
+    doc_id = client.post("/api/documents", files=[("files", ("paper.pdf", pf.research_paper_pdf(), "application/pdf"))]
+                         ).json()["results"][0]["doc_id"]
+    _wait_ready(client, doc_id)
+    exact = client.post("/api/ask", json={"question": "What Recall@5 does EviDense reach?", "mode": "auto"}).json()
+    assert exact["retrieval"]["mode_requested"] == "auto" and exact["retrieval"]["mode"] == "hybrid"
+    assert "Recall@5" in exact["retrieval"]["mode_reason"]
+    plain = client.post("/api/ask", json={"question": "How was the encoder trained?", "mode": "auto"}).json()
+    assert plain["retrieval"]["mode"] == "dense"
+    assert plain["generation"]["model"] and plain["generation"]["fallback_used"] is False
+    explicit = client.post("/api/retrieve", json={"question": "epochs", "mode": "bm25"}).json()
+    assert explicit["mode"] == "bm25" and explicit["mode_reason"] is None

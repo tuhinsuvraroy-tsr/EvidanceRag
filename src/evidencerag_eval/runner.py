@@ -53,7 +53,7 @@ class EmbeddingSpec(BaseModel):
 
 
 class RetrievalSpec(BaseModel):
-    mode: Literal["dense", "bm25", "hybrid"] = "dense"
+    mode: Literal["auto", "dense", "bm25", "hybrid"] = "dense"
     ks: list[int] = Field(default_factory=lambda: [1, 3, 5, 10])
 
 

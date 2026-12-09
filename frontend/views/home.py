@@ -72,7 +72,7 @@ st.markdown(
     '<div class="er-pipe-step"><div class="er-pipe-node">01</div><p class="er-pipe-name">Read</p>'
     '<p class="er-pipe-text">Pages in reading order, headers and footers removed, split into passages.</p></div>'
     '<div class="er-pipe-step"><div class="er-pipe-node">02</div><p class="er-pipe-name">Retrieve</p>'
-    '<p class="er-pipe-text">Passages found by meaning, keywords, or both.</p></div>'
+    '<p class="er-pipe-text">By meaning, by keyword, or both, chosen for each question.</p></div>'
     '<div class="er-pipe-step"><div class="er-pipe-node">03</div><p class="er-pipe-name">Label</p>'
     '<p class="er-pipe-text">Each passage handed to the model as E1, E2, …</p></div>'
     '<div class="er-pipe-step"><div class="er-pipe-node">04</div><p class="er-pipe-name">Validate</p>'

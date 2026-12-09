@@ -90,6 +90,7 @@ or closed (`EVIDENCERAG_ALLOW_SIGNUP=false`).
 | Vector search | Pinecone serverless (cosine) | Managed, deployable; namespaces = collections; metadata filters for per-document scope |
 | Metadata | Neon serverless Postgres (psycopg 3) | Transactions, cascade deletes, stores embeddings so the index is rebuildable without re-embedding; scales to zero and wakes on the next query |
 | Lexical retrieval | Own BM25 + reciprocal rank fusion | Exact identifiers (dataset names, "BLEU-4", numbers) |
+| Retrieval routing | Rule-based router (`retrieval/router.py`) | Picks semantic, hybrid or keyword search per question (exact terms, quotes, numbers → keywords count); free and explainable, no extra LLM call |
 | Generation | Gemini `gemini-3.5-flash` (fallback `flash-lite`), JSON schema output | Structured answers with per-sentence citations; the model version that answered is recorded |
 | API / UI | FastAPI + Streamlit | Thin HTTP layer over services; UI talks only to the API |
 | Evaluation | Own metrics (NumPy) + bootstrap | Span-based relevance, graded nDCG, paired comparisons |

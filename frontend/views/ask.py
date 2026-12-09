@@ -123,7 +123,7 @@ if not collections:
     st.info("No documents yet. Upload PDFs on the **Documents** page to start asking questions.")
     st.page_link("views/documents.py", label="Go to Documents", icon=":material/arrow_forward:")
 else:
-    scope_col, docs_col, settings_col = st.columns([1.1, 2.6, 0.8], vertical_alignment="bottom")
+    scope_col, docs_col, depth_col = st.columns([1.1, 2.2, 1.25], vertical_alignment="bottom")
     with scope_col:
         names = sorted(collections)
         collection = st.selectbox("Collection", names, index=names.index("default") if "default" in names else 0,
@@ -133,11 +133,14 @@ else:
         labels = {d["doc_id"]: d["filename"] for d in ready_docs}
         chosen = st.multiselect("Limit to documents (optional)", list(labels), format_func=labels.get,
                                 placeholder=f"All {len(ready_docs)} ready document(s)")
-    with settings_col, st.popover("Retrieval", use_container_width=True):
-        mode = st.radio("Retrieval method", ["dense", "hybrid", "bm25"], horizontal=False,
-                        format_func={"dense": "Dense (semantic)", "hybrid": "Hybrid (dense + BM25)",
-                                     "bm25": "BM25 (keywords)"}.get)
-        top_k = st.slider("Passages given to the model", 2, 12, 6)
+    with depth_col:
+        depth = st.segmented_control(
+            "Answer depth", list(ui.DEPTH_PASSAGES), default="Medium", key="answer_depth",
+            help="How much of your documents the model reads before answering. Low: one quick fact. "
+                 "Medium: most questions. High: broad questions or comparisons across several papers.",
+        ) or "Medium"
+    top_k = ui.DEPTH_PASSAGES[depth]
+    mode = "auto"  # the retrieval method is chosen per question (see the answer's "Retrieval" line)
 
     with st.form("ask", clear_on_submit=False, border=False):
         question = st.text_area("Your question", height=90, max_chars=2000,
@@ -192,6 +195,7 @@ with answer_col:
     st.markdown(f'<p class="er-eyebrow">Answer</p><p class="er-question">{ui.esc(result["question"])}</p>',
                 unsafe_allow_html=True)
     st.markdown(ui.badge(label, tone), unsafe_allow_html=True)
+    st.markdown(ui.provenance(result), unsafe_allow_html=True)
     if result["sentences"]:
         parts = []
         for s in result["sentences"]:
@@ -222,10 +226,7 @@ with answer_col:
         st.markdown(f'<div class="er-note">{ui.esc(note)}</div>', unsafe_allow_html=True)
     gen = result.get("generation") or {}
     latency = result.get("latency_ms", {})
-    meta = [f"{len(result['evidence'])} passages from {result['retrieval'].get('searched_documents', 0)} document(s)",
-            f"{result['retrieval'].get('mode')} retrieval"]
-    if gen:
-        meta.append(f"model {gen.get('model_version') or gen.get('model')}")
+    meta = [f"{len(result['evidence'])} passages from {result['retrieval'].get('searched_documents', 0)} document(s)"]
     if latency.get("total_ms"):
         meta.append(f"{latency['total_ms'] / 1000:.1f} s")
     st.markdown(f'<p class="er-meta">{" · ".join(map(ui.esc, meta))}</p>', unsafe_allow_html=True)

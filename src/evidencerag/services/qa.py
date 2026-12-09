@@ -21,7 +21,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from evidencerag.citations.validator import CitationReport, validate_answer
-from evidencerag.config import RetrievalMode, Settings
+from evidencerag.config import RetrievalChoice, Settings
 from evidencerag.errors import ProviderError
 from evidencerag.generation.answer_schema import GEMINI_RESPONSE_SCHEMA, LLMAnswer
 from evidencerag.generation.prompting import SYSTEM_PROMPT, build_context, build_user_prompt
@@ -56,6 +56,8 @@ class GenerationInfo(BaseModel):
     finish_reason: str | None = None
     usage: LLMUsage = Field(default_factory=LLMUsage)
     attempts: int = 1
+    primary_model: str | None = None  # the configured model; differs from ``model`` when a fallback answered
+    fallback_used: bool = False
 
 
 class AnswerResult(BaseModel):
@@ -94,7 +96,7 @@ class QAService:
         collection: str = "default",
         doc_ids: list[str] | None = None,
         top_k: int | None = None,
-        mode: RetrievalMode | None = None,
+        mode: RetrievalChoice | None = None,
         min_evidence_score: float | None = None,
         owner_id: str | None = None,
     ) -> AnswerResult:
@@ -107,6 +109,8 @@ class QAService:
             "collection": collection,
             "retrieval": {
                 "mode": retrieval.mode,
+                "mode_requested": retrieval.mode_requested,
+                "mode_reason": retrieval.mode_reason,
                 "top_k": retrieval.top_k,
                 "searched_documents": retrieval.searched_documents,
                 "max_dense_score": retrieval.max_dense_score,
@@ -168,6 +172,7 @@ class QAService:
         generation = GenerationInfo(
             provider=response.provider, model=response.model, model_version=response.model_version,
             finish_reason=response.finish_reason, usage=response.usage, attempts=attempts,
+            primary_model=self._llm.model, fallback_used=response.model != self._llm.model,
         )
         if answer is None:
             return finish(status="error", status_reason="invalid_model_output", generation=generation,

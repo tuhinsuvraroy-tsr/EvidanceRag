@@ -105,6 +105,14 @@ a { text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .er-cite:hover { background: rgba(147, 241, 247, 0.2); box-shadow: 0 0 0 3px rgba(147, 241, 247, 0.08); }
   .er-flag { color: var(--er-warn); font-size: 0.8rem; margin-left: 0.35rem; font-family: var(--er-mono); }
 
+  /* answer provenance: model, retrieval method, depth */
+  .er-prov { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.75rem 0 0.35rem 0; }
+  .er-prov-item { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.22rem 0.6rem; border-radius: 8px;
+    border: 1px solid var(--er-line-hi); background: var(--er-surface); font-size: 0.78rem; color: var(--er-ink); }
+  .er-prov-k { font-family: var(--er-mono); font-size: 0.64rem; letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--er-faint); }
+  .er-prov-note { font-size: 0.8rem; color: var(--er-muted); margin: 0.1rem 0 0.9rem 0; }
+
   /* answer and evidence */
   .er-answer { background: var(--er-surface); border: 1px solid var(--er-line); border-radius: 12px; padding: 1.2rem 1.35rem; }
   .er-sentence { margin: 0 0 0.6rem 0; color: var(--er-ink); font-size: 1rem; line-height: 1.7; }
@@ -243,6 +251,13 @@ BRAND_MARK = """<svg width="{size}" height="{size}" viewBox="0 0 40 40" fill="no
 <path class="er-tick" d="M19.5 29.5l3 3 6-6.5" stroke="#9ae187" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>"""
 
+DEPTH_PASSAGES = {"Low": 4, "Medium": 6, "High": 10}  # "Answer depth" → passages given to the model
+METHOD_LABELS = {
+    "dense": "Semantic",
+    "hybrid": "Hybrid (meaning + keywords)",
+    "bm25": "Keyword (BM25)",
+}
+
 STATUS_LABELS = {
     "answered": ("Answered from evidence", "ok"),
     "partial": ("Partially answered", "warn"),
@@ -278,6 +293,44 @@ def opening_animation() -> None:
         '<div class="er-intro-tag">Answers you can check</div><div class="er-intro-bar"></div></div>',
         unsafe_allow_html=True,
     )
+
+
+def model_label(model_id: str | None) -> str:
+    """'gemini-3.5-flash-lite' → 'Gemini 3.5 Flash Lite'."""
+    if not model_id:
+        return "—"
+    if model_id.startswith("mock"):
+        return "Offline test model"
+    return " ".join(part.capitalize() if not part[:1].isdigit() else part for part in model_id.split("-"))
+
+
+def provenance(result: dict) -> str:
+    """One line under an answer: which model answered, how passages were found, and the answer depth."""
+    retrieval = result.get("retrieval") or {}
+    gen = result.get("generation") or {}
+    items = []
+    if gen.get("model"):
+        model = model_label(gen["model"])
+        version = gen.get("model_version")
+        title = f' title="served as {esc(version)}"' if version and version != gen["model"] else ""
+        items.append(f'<span class="er-prov-item"{title}><span class="er-prov-k">Answered by</span>{esc(model)}</span>')
+    else:
+        items.append('<span class="er-prov-item"><span class="er-prov-k">Answered by</span>no model call</span>')
+    method = METHOD_LABELS.get(retrieval.get("mode", ""), retrieval.get("mode") or "—")
+    chosen = " · auto" if retrieval.get("mode_requested") == "auto" else ""
+    items.append(f'<span class="er-prov-item"><span class="er-prov-k">Retrieval</span>{esc(method)}{chosen}</span>')
+    top_k = retrieval.get("top_k")
+    depth = next((name for name, k in DEPTH_PASSAGES.items() if k == top_k), None)
+    if top_k:
+        items.append(f'<span class="er-prov-item"><span class="er-prov-k">Depth</span>'
+                     f'{esc(depth + " · " if depth else "")}{top_k} passages</span>')
+    notes = []
+    if retrieval.get("mode_reason"):
+        notes.append(esc(retrieval["mode_reason"]))
+    if gen.get("fallback_used") and gen.get("primary_model"):
+        notes.append(f"{esc(model_label(gen['primary_model']))} was at its usage limit, so the backup model answered.")
+    note = f'<p class="er-prov-note">{" ".join(notes)}</p>' if notes else ""
+    return f'<div class="er-prov">{"".join(items)}</div>{note}'
 
 
 def badge(text: str, tone: str) -> str:

@@ -15,6 +15,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ChunkStrategy = Literal["fixed_tokens", "sentence"]
 RetrievalMode = Literal["dense", "bm25", "hybrid"]
+# "auto": pick one of the above per question (retrieval/router.py).
+RetrievalChoice = Literal["auto", "dense", "bm25", "hybrid"]
 EmbeddingBackend = Literal["gemini", "hashing"]
 LLMProviderName = Literal["gemini", "mock"]
 VectorBackend = Literal["pinecone", "memory"]
@@ -80,7 +82,7 @@ class Settings(BaseSettings):
     chunk_respect_sections: bool = True
 
     # --- Retrieval
-    retrieval_mode: RetrievalMode = "dense"
+    retrieval_mode: RetrievalChoice = "dense"
     top_k: int = Field(6, ge=1, le=50)
     min_evidence_score: float | None = Field(None, ge=-1.0, le=1.0)
     rrf_k: int = Field(60, ge=1)

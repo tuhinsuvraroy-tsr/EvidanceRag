@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from evidencerag.config import RetrievalMode
+from evidencerag.config import RetrievalChoice
 from evidencerag.services.qa import AnswerResult
 
 
@@ -13,7 +13,7 @@ class QueryRequest(BaseModel):
     collection: str = "default"
     doc_ids: list[str] | None = Field(None, max_length=200)
     top_k: int | None = Field(None, ge=1, le=20)
-    mode: RetrievalMode | None = None
+    mode: RetrievalChoice | None = None  # "auto" lets the router pick per question
     # /api/ask only: add the question to this chat; omit to start a new chat.
     conversation_id: str | None = Field(None, pattern=r"^[0-9a-f]{16}$")
 
