@@ -5,6 +5,7 @@ from __future__ import annotations
 import api_client as api
 import streamlit as st
 import ui
+from google_button import google_sign_in_button
 
 panel, middle = st.columns([1, 1.05], gap="large")
 with panel:
@@ -43,6 +44,16 @@ with middle:
         st.session_state.setdefault("after_sign_in", "ask")
         st.rerun()
 
+    if options.get("google_client_id"):
+        credential = google_sign_in_button(options["google_client_id"],
+                                           text="signup_with" if mode == "Create account" else "continue_with")
+        if credential:
+            try:
+                signed_in(api.google_login(credential))
+            except api.ApiError as exc:
+                ui.show_api_error(exc)
+        st.markdown('<div class="er-or"><span>or with e-mail</span></div>', unsafe_allow_html=True)
+
     if mode == "Create account":
         with st.form("sign-up"):
             username = st.text_input("Username", autocomplete="username",
@@ -72,7 +83,9 @@ with middle:
                 except api.ApiError as exc:
                     ui.show_api_error(exc)
         if options["signup_open"]:
-            st.caption("New here? Choose **Create account** above.")
+            st.caption("New here? Choose **Create account** above."
+                       + (" Signed up with Google? Use the Google button." if options.get("google_client_id") else ""))
 
-    st.caption("Your password is stored only as a salted hash. Do not upload confidential documents to a "
+    st.caption("Your password is stored only as a salted hash. With Google, we keep only your e-mail address "
+               "and a Google account id, never your Google password. Do not upload confidential documents to a "
                "public demo.")

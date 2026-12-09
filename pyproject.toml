@@ -24,6 +24,7 @@ dependencies = [
     "httpx>=0.28",                # Gemini + Pinecone REST APIs, frontend API client
     "streamlit==1.68.0",
     "streamlit-pdf==2.1.0",  # in-app PDF viewer (st.pdf)
+    "google-auth==2.63.4",  # verifies Google sign-in ID tokens
     "pandas>=3.1",
     "psutil>=7",                  # memory measurements for operational metrics
 ]

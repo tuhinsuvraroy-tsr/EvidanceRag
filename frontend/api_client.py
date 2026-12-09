@@ -85,6 +85,11 @@ def login(login_name: str, password: str) -> dict:
     return _request("POST", "/api/auth/login", json={"login": login_name, "password": password}).json()
 
 
+def google_login(credential: str) -> dict:
+    """Sign in (or sign up) with a Google ID token."""
+    return _request("POST", "/api/auth/google", json={"credential": credential}).json()
+
+
 def register(username: str, email: str, password: str, signup_code: str | None = None) -> dict:
     body = {"username": username, "email": email, "password": password, "signup_code": signup_code or None}
     return _request("POST", "/api/auth/register", json=body).json()

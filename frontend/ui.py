@@ -173,6 +173,9 @@ a { text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .er-pillar-p { font-size: 0.9rem; color: var(--er-muted); line-height: 1.6; margin: 0; }
 
   /* account page */
+  .er-or { display: flex; align-items: center; gap: 0.8rem; margin: 0.9rem 0 0.9rem 0; color: var(--er-faint);
+    font-family: var(--er-mono); font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase; }
+  .er-or::before, .er-or::after { content: ""; flex: 1; height: 1px; background: var(--er-line); }
   .er-auth-panel { border: 1px solid var(--er-line); border-radius: 14px; padding: 1.8rem 1.6rem;
     background: radial-gradient(120% 80% at 0% 0%, rgba(147, 241, 247, 0.10), transparent 60%), var(--er-surface); }
   .er-auth-title { font-size: 1.75rem; font-weight: 500; line-height: 1.15; letter-spacing: -0.035em; color: var(--er-ink);

@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     signup_code: SecretStr | None = None
     max_users: int = Field(100, ge=1)
     session_ttl_hours: int = Field(168, ge=1, le=24 * 90)  # how long a sign-in stays valid (default 7 days)
+    # OAuth 2.0 Web client ID from Google Cloud (public, not a secret). Enables "Continue with Google".
+    google_client_id: str | None = None
 
     # Public URL of this app's source code. AGPL-3.0 §13 requires offering the source to network users.
     source_url: str | None = None
@@ -214,7 +216,7 @@ class Settings(BaseSettings):
             "external_data_flows": self.external_data_flows(),
             "api_auth_enabled": self.api_token is not None,
             "accounts": {"signup_open": self.allow_signup, "signup_code_required": self.signup_code is not None,
-                         "session_ttl_hours": self.session_ttl_hours},
+                         "session_ttl_hours": self.session_ttl_hours, "google_sign_in": bool(self.google_client_id)},
         }
 
 

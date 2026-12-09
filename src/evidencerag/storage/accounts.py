@@ -24,7 +24,10 @@ def _iso(value: datetime) -> str:
 
 class AccountStore(Protocol):
     def count_users(self) -> int: ...
-    def create_user(self, user_id: str, username: str, email: str, password_hash: str) -> User | None: ...
+    def create_user(
+        self, user_id: str, username: str, email: str, password_hash: str, google_sub: str | None = None
+    ) -> User | None: ...
+    def get_user_by_google_sub(self, google_sub: str) -> User | None: ...
     def username_exists(self, username: str) -> bool: ...
     def email_exists(self, email: str) -> bool: ...
     def get_credentials(self, login: str) -> tuple[User, str] | None: ...  # login = username or e-mail
@@ -48,6 +51,7 @@ class InMemoryAccountStore:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._users: dict[str, tuple[User, str]] = {}  # username -> (user, password_hash)
+        self._google: dict[str, str] = {}  # google_sub -> username
         self._sessions: dict[str, tuple[str, datetime]] = {}  # token_hash -> (user_id, expires_at)
         self._convs: dict[str, tuple[str, Conversation]] = {}  # conv_id -> (user_id, conversation)
         self._messages: dict[str, list[ChatMessage]] = {}
@@ -60,13 +64,22 @@ class InMemoryAccountStore:
         with self._lock:
             return len(self._users)
 
-    def create_user(self, user_id: str, username: str, email: str, password_hash: str) -> User | None:
+    def create_user(
+        self, user_id: str, username: str, email: str, password_hash: str, google_sub: str | None = None
+    ) -> User | None:
         with self._lock:
-            if self.username_exists(username) or self.email_exists(email):
+            if self.username_exists(username) or self.email_exists(email) or (google_sub and google_sub in self._google):
                 return None
             user = User(user_id=user_id, username=username, email=email, created_at=_iso(datetime.now(UTC)))
             self._users[username] = (user, password_hash)
+            if google_sub:
+                self._google[google_sub] = username
             return user
+
+    def get_user_by_google_sub(self, google_sub: str) -> User | None:
+        with self._lock:
+            username = self._google.get(google_sub)
+            return self._users[username][0] if username else None
 
     def username_exists(self, username: str) -> bool:
         with self._lock:
@@ -181,12 +194,22 @@ class PostgresAccountStore:
         with self._pool.connection() as conn:
             return conn.execute("SELECT count(*) AS n FROM evidencerag.users").fetchone()["n"]
 
-    def create_user(self, user_id: str, username: str, email: str, password_hash: str) -> User | None:
+    def create_user(
+        self, user_id: str, username: str, email: str, password_hash: str, google_sub: str | None = None
+    ) -> User | None:
         with self._pool.connection() as conn:
             row = conn.execute(
-                """INSERT INTO evidencerag.users (user_id, username, email, password_hash) VALUES (%s, %s, %s, %s)
+                """INSERT INTO evidencerag.users (user_id, username, email, password_hash, google_sub)
+                   VALUES (%s, %s, %s, %s, %s)
                    ON CONFLICT DO NOTHING RETURNING user_id, username, email, created_at""",
-                (user_id, username, email, password_hash),
+                (user_id, username, email, password_hash, google_sub),
+            ).fetchone()
+        return _user(row) if row else None
+
+    def get_user_by_google_sub(self, google_sub: str) -> User | None:
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                "SELECT user_id, username, email, created_at FROM evidencerag.users WHERE google_sub=%s", (google_sub,)
             ).fetchone()
         return _user(row) if row else None
 

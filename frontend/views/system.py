@@ -26,6 +26,9 @@ st.markdown("#### Where your data goes")
 for flow in info["config"]["external_data_flows"]:
     st.markdown(f"- {ui.esc(flow)}")
 st.markdown("- Your browser loads the interface fonts (Geist) from Google Fonts")
+if info["config"]["accounts"].get("google_sign_in"):
+    st.markdown("- With Continue with Google: your browser talks to Google directly; this app keeps only your "
+                "e-mail address and Google account id")
 st.markdown('<div class="er-note">Documents are treated as untrusted input. Text inside documents is never followed '
             "as instructions, but prompt injection cannot be ruled out entirely. Do not upload confidential documents "
             "to a public demo deployment.</div>", unsafe_allow_html=True)

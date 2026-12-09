@@ -24,6 +24,7 @@ from psycopg_pool import PoolTimeout
 from evidencerag import __version__
 from evidencerag.api.schemas import (
     AskResponse,
+    GoogleLoginRequest,
     LoginRequest,
     PageResponse,
     QueryRequest,
@@ -158,6 +159,11 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
         login_limiter.check(f"login:{normalize_login(body.login)}")
         return svc().accounts.login(body.login, body.password)
 
+    @app.post("/api/auth/google", dependencies=[Depends(auth)])
+    def login_google(body: GoogleLoginRequest, request: Request) -> SignedIn:
+        auth_limiter.check(client_key(request))
+        return svc().accounts.login_with_google(body.credential)
+
     @app.post("/api/auth/logout", status_code=204, dependencies=[Depends(auth)])
     def logout(request: Request) -> Response:
         svc().accounts.logout(request.headers.get(SESSION_HEADER, ""))
@@ -169,7 +175,8 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
 
     @app.get("/api/auth/options", dependencies=[Depends(auth)])
     def auth_options() -> dict:
-        return {"signup_open": settings.allow_signup, "signup_code_required": settings.signup_code is not None}
+        return {"signup_open": settings.allow_signup, "signup_code_required": settings.signup_code is not None,
+                "google_client_id": settings.google_client_id}
 
     # ------------------------------------------------------------------ chats
 

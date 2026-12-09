@@ -16,10 +16,13 @@ project is AGPL: Artifex requires server-deployed applications that use it to pu
 | anyio | 4.16.0 | MIT |
 | attrs | 26.1.0 | MIT |
 | certifi | 2026.11.20 | Mozilla Public License 2.0 (MPL 2.0) |
+| cffi | 2.1.1 | MIT |
 | charset-normalizer | 3.5.3 | MIT |
 | click | 8.5.1 | BSD-3-Clause |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
 | fastapi | 0.166.0 | MIT |
 | flatbuffers | 25.12.19 | Apache Software License |
+| google-auth | 2.63.4 | Apache-2.0 |
 | h11 | 0.16.0 | MIT License |
 | httpcore | 1.0.9 | BSD-3-Clause |
 | httpx | 0.29.0 | BSD-3-Clause |
@@ -43,6 +46,9 @@ project is AGPL: Artifex requires server-deployed applications that use it to pu
 | psycopg-binary | 3.3.10 | LGPL-3.0-only |
 | psycopg-pool | 3.3.4 | LGPL-3.0-only |
 | pyarrow | 26.0.1 | Apache-2.0 |
+| pyasn1 | 0.6.5 | BSD-2-Clause |
+| pyasn1-modules | 0.4.2 | BSD-2-Clause |
+| pycparser | 3.12 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
 | pydantic-settings | 2.16.4 | MIT |
 | pydantic_core | 2.50.5 | MIT |

@@ -117,7 +117,8 @@ def test_signup_controls(services):
     services.settings.signup_code = SecretStr("invite-123")
     with TestClient(create_app(services=services)) as c:
         creds = {"username": "alice", "email": "alice@example.com", "password": TEST_PASSWORD}
-        assert c.get("/api/auth/options").json() == {"signup_open": True, "signup_code_required": True}
+        assert c.get("/api/auth/options").json() == {"signup_open": True, "signup_code_required": True,
+                                                     "google_client_id": None}
         assert c.post("/api/auth/register", json=creds).json()["error"]["code"] == "invalid_signup_code"
         assert c.post("/api/auth/register", json={**creds, "signup_code": "invite-123"}).status_code == 201
         services.settings.max_users = 1
@@ -246,3 +247,81 @@ def test_original_pdf_is_served_only_to_its_owner(app_client):
     assert response.headers["content-type"] == "application/pdf"
     assert '"' not in response.headers["content-disposition"].split("filename=")[1].strip('"')
     assert _as(app_client, bob).get(f"/api/documents/{doc_id}/file").status_code == 404
+
+
+
+# ----------------------------------------------------------------------------- Google sign-in
+
+GOOGLE_CLIENT = "test-client.apps.googleusercontent.com"
+CLAIMS = {"sub": "1098765", "email": "Ada.Lovelace@gmail.com", "email_verified": True, "aud": GOOGLE_CLIENT}
+
+
+@pytest.fixture
+def google(services):
+    """Google sign-in enabled, with a stand-in verifier in place of Google's key check."""
+    from evidencerag.errors import Unauthorized
+
+    services.settings.google_client_id = GOOGLE_CLIENT
+    issued = {"good-token-123456789012": dict(CLAIMS)}
+
+    def verify(credential, client_id):
+        assert client_id == GOOGLE_CLIENT
+        if credential not in issued:
+            raise Unauthorized("Google sign-in could not be verified. Please try again.", code="google_invalid")
+        return issued[credential]
+
+    services.accounts._verify_google = verify
+    return issued
+
+
+def test_google_sign_in_creates_then_reuses_one_account(app_client, google):
+    first = app_client.post("/api/auth/google", json={"credential": "good-token-123456789012"})
+    assert first.status_code == 200
+    user = first.json()["user"]
+    assert user["email"] == "ada.lovelace@gmail.com" and user["username"] == "ada.lovelace"
+    again = app_client.post("/api/auth/google", json={"credential": "good-token-123456789012"}).json()
+    assert again["user"]["user_id"] == user["user_id"]  # same Google identity, same account
+    assert _as(app_client, again["token"]).get("/api/auth/me").json()["user_id"] == user["user_id"]
+    assert app_client.get("/api/auth/options").json()["google_client_id"] == GOOGLE_CLIENT
+    # A Google-only account has no password: password sign-in fails with the usual message.
+    for login in ("ada.lovelace", "ada.lovelace@gmail.com"):
+        attempt = app_client.post("/api/auth/login", json={"login": login, "password": "google$no-password"})
+        assert attempt.json()["error"]["code"] == "invalid_credentials"
+
+
+def test_google_sign_in_refusals(app_client, google, services):
+    assert app_client.post("/api/auth/google", json={"credential": "forged-token-1234567890"}
+                           ).json()["error"]["code"] == "google_invalid"
+    google["unverified-123456789012"] = {**CLAIMS, "sub": "2", "email_verified": False}
+    assert app_client.post("/api/auth/google", json={"credential": "unverified-123456789012"}
+                           ).json()["error"]["code"] == "google_email_unverified"
+    # A password account already owns the e-mail: refuse instead of silently linking.
+    app_client.post("/api/auth/register", json={"username": "ada", "email": "ada.lovelace@gmail.com",
+                                                "password": TEST_PASSWORD})
+    taken = app_client.post("/api/auth/google", json={"credential": "good-token-123456789012"})
+    assert taken.status_code == 409 and taken.json()["error"]["code"] == "email_taken"
+    services.settings.google_client_id = None
+    assert app_client.post("/api/auth/google", json={"credential": "good-token-123456789012"}
+                           ).json()["error"]["code"] == "google_disabled"
+
+
+def test_google_username_avoids_collisions(app_client, google):
+    app_client.post("/api/auth/register", json={"username": "ada.lovelace", "email": "other@example.com",
+                                                "password": TEST_PASSWORD})
+    user = app_client.post("/api/auth/google", json={"credential": "good-token-123456789012"}).json()["user"]
+    assert user["username"].startswith("ada.lovelace-") and user["username"] != "ada.lovelace"
+
+
+def test_google_verifier_rejects_bad_tokens(monkeypatch):
+    from google.oauth2 import id_token
+
+    from evidencerag.errors import Unauthorized
+    from evidencerag.services.accounts import verify_google_id_token
+
+    def wrong_audience(*args, **kwargs):
+        raise ValueError("Token has wrong audience")
+
+    monkeypatch.setattr(id_token, "verify_oauth2_token", wrong_audience)
+    with pytest.raises(Unauthorized) as exc:
+        verify_google_id_token("x" * 40, GOOGLE_CLIENT)
+    assert exc.value.code == "google_invalid"

@@ -25,3 +25,7 @@ services:
       # dashboard to make the demo invite-only.
       - key: EVIDENCERAG_MAX_USERS
         value: "100"
+      # "Continue with Google": OAuth 2.0 Web client ID (public, not a secret). Its Authorized JavaScript
+      # origins must include this service's URL.
+      - key: EVIDENCERAG_GOOGLE_CLIENT_ID
+        value: "333206027250-s2sqiskii6uchg8hv5uc6vg3j7f5346i.apps.googleusercontent.com"

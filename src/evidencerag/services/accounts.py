@@ -7,6 +7,11 @@ Security choices (see SECURITY notes in the README):
   not expose usable tokens. Tokens expire after ``session_ttl_hours``; signing out deletes them.
 * Users sign up with a username, an e-mail address and a password, and sign in with either the username or
   the e-mail address. E-mail addresses are stored lower-cased and never logged.
+* "Continue with Google": the browser gets an ID token from Google Identity Services; the server verifies its
+  signature, audience (our client ID), issuer and expiry with Google's public keys before trusting it. A Google
+  identity (``sub``) maps to one account. If a password account already uses the same e-mail, Google sign-in is
+  refused instead of linked: e-mails typed at sign-up are not verified, so linking would let whoever registered
+  that address first share the Google user's account.
 * Wrong username/e-mail and wrong password produce the same error, and an unknown username still costs one
   hash computation, so responses do not reveal which usernames exist.
 """
@@ -19,12 +24,13 @@ import hmac
 import logging
 import re
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
 
 from evidencerag.config import Settings
-from evidencerag.errors import Conflict, Forbidden, NotFound, Unauthorized, ValidationError
+from evidencerag.errors import Conflict, Forbidden, NotFound, ProviderError, Unauthorized, ValidationError
 from evidencerag.models import ChatMessage, Conversation, User
 from evidencerag.storage.accounts import AccountStore
 
@@ -63,6 +69,34 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(candidate, expected)
 
 
+# Stored in place of a password hash for Google-only accounts: not a scrypt hash, so password sign-in always fails.
+NO_PASSWORD_MARKER = "google$no-password"  # noqa: S105 - a marker, not a secret
+
+
+def verify_google_id_token(credential: str, client_id: str) -> dict:
+    """Verify a Google ID token (signature, audience, issuer, expiry) and return its claims."""
+    import google.auth.exceptions
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    class _Request(google_requests.Request):  # fetching Google's public keys must not hang a sign-in
+        def __call__(self, url, method="GET", body=None, headers=None, timeout=10, **kwargs):
+            return super().__call__(url, method=method, body=body, headers=headers, timeout=timeout, **kwargs)
+
+    try:
+        return id_token.verify_oauth2_token(credential, _Request(), client_id, clock_skew_in_seconds=10)
+    except google.auth.exceptions.TransportError as exc:
+        raise ProviderError("Google could not be reached to check your sign-in. Please try again.",
+                            code="google_unreachable") from exc
+    except (ValueError, google.auth.exceptions.GoogleAuthError) as exc:
+        raise Unauthorized("Google sign-in could not be verified. Please try again.", code="google_invalid") from exc
+
+
+def _username_base(email: str) -> str:
+    base = re.sub(r"[^a-z0-9_.-]+", "-", email.split("@", 1)[0].lower()).strip("-._")[:24]
+    return base if len(base) >= 3 else f"user-{base}".strip("-")
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -88,9 +122,13 @@ class ConversationDetail(BaseModel):
 
 
 class AccountService:
-    def __init__(self, store: AccountStore, settings: Settings) -> None:
+    def __init__(
+        self, store: AccountStore, settings: Settings,
+        google_verifier: Callable[[str, str], dict] = verify_google_id_token,
+    ) -> None:
         self._store = store
         self._settings = settings
+        self._verify_google = google_verifier
         self._dummy_hash = hash_password(secrets.token_hex(16))  # equalises timing for unknown usernames
 
     # ------------------------------------------------------------------ accounts
@@ -138,6 +176,47 @@ class AccountService:
         self._store.record_login(user.user_id)
         self._store.purge_expired_sessions()
         return self._start_session(user)
+
+    def login_with_google(self, credential: str) -> SignedIn:
+        """Sign in (or sign up) with a Google ID token from Google Identity Services."""
+        client_id = self._settings.google_client_id
+        if not client_id:
+            raise Forbidden("Google sign-in is not set up on this deployment.", code="google_disabled")
+        claims = self._verify_google(credential, client_id)
+        sub = str(claims.get("sub") or "")
+        if not sub:
+            raise Unauthorized("Google sign-in could not be verified. Please try again.", code="google_invalid")
+        user = self._store.get_user_by_google_sub(sub)
+        if user is None:
+            user = self._create_google_user(sub, claims)
+        self._store.record_login(user.user_id)
+        self._store.purge_expired_sessions()
+        return self._start_session(user)
+
+    def _create_google_user(self, sub: str, claims: dict) -> User:
+        email = normalize_login(str(claims.get("email") or ""))
+        if not email or claims.get("email_verified") not in (True, "true"):
+            raise Unauthorized("Your Google account has no verified e-mail address.", code="google_email_unverified")
+        if self._store.email_exists(email):
+            raise Conflict("An account with this e-mail already exists. Sign in with your e-mail and password.",
+                           code="email_taken")
+        if not self._settings.allow_signup:
+            raise Forbidden("Creating new accounts is turned off on this deployment.", code="signup_disabled")
+        if self._settings.signup_code is not None:
+            raise Forbidden("New accounts need a sign-up code here. Create one with your e-mail instead.",
+                            code="invalid_signup_code")
+        if self._store.count_users() >= self._settings.max_users:
+            raise Forbidden("This deployment has reached its account limit.", code="user_limit")
+        base = _username_base(email)
+        for attempt in range(6):
+            username = base if attempt == 0 else f"{base[:27]}-{secrets.token_hex(2)}"
+            if self._store.username_exists(username):
+                continue
+            user = self._store.create_user(secrets.token_hex(8), username, email, NO_PASSWORD_MARKER, google_sub=sub)
+            if user is not None:
+                log.info("Created account %s with Google sign-in", user.user_id)
+                return user
+        raise Conflict("Could not create your account. Please try again.", code="account_exists")
 
     def _start_session(self, user: User) -> SignedIn:
         token = secrets.token_urlsafe(32)

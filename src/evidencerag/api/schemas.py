@@ -28,6 +28,10 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
 
 
+class GoogleLoginRequest(BaseModel):
+    credential: str = Field(..., min_length=20, max_length=8192, description="Google ID token (JWT)")
+
+
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=64)
     email: str = Field(..., min_length=1, max_length=320)

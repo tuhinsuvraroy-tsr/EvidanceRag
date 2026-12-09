@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS evidencerag.sessions (
 );
 ALTER TABLE evidencerag.users ADD COLUMN IF NOT EXISTS email text;
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_idx ON evidencerag.users (email);
+ALTER TABLE evidencerag.users ADD COLUMN IF NOT EXISTS google_sub text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON evidencerag.users (google_sub);
 
 CREATE INDEX IF NOT EXISTS sessions_user_idx ON evidencerag.sessions (user_id);
 

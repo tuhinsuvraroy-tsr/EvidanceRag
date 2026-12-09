@@ -71,7 +71,9 @@ SQL is fully parameterised; the API listens on loopback behind a bearer token, w
 document text or questions; secrets live only in environment variables.
 
 **Accounts.** Users sign up with a username, an e-mail address and a password, and sign in with either the e-mail
-address or the username. Passwords are stored as salted scrypt hashes and session
+address or the username, or use **Continue with Google** (Google Identity Services; the server verifies the ID
+token's signature, audience, issuer and expiry with Google's public keys, and keys the account to the Google
+user id). A Google sign-in never takes over an existing password account with the same e-mail. Passwords are stored as salted scrypt hashes and session
 tokens only as SHA-256 hashes, so a leaked table cannot be used to sign in. Sign-in errors do not reveal whether an
 account exists, and attempts are rate-limited per client and per username. Every document and chat carries its
 owner: listing, page access, retrieval (dense, BM25 and hybrid) and chats are filtered to the signed-in user, and
@@ -181,6 +183,9 @@ deployed on Render's free web-service plan from [`render.yaml`](render.yaml):
 2. Enter the secrets Render asks for: `EVIDENCERAG_LLM_API_KEY`, `EVIDENCERAG_PINECONE_API_KEY`,
    `EVIDENCERAG_DATABASE_URL` (Neon *pooled* connection string) and `EVIDENCERAG_SOURCE_URL` (this repository's URL).
 3. Apply. Render builds the Dockerfile, serves the app at `https://<name>.onrender.com` and redeploys on every push.
+4. Optional, for **Continue with Google**: in Google Cloud → Credentials → your OAuth *Web application* client, add the
+   Render URL under *Authorized JavaScript origins*, and set `EVIDENCERAG_GOOGLE_CLIENT_ID` (already in
+   `render.yaml`).
 
 The database tables (including users and chats) are created automatically on first start. On the free plan the
 service sleeps after 15 minutes without traffic; the next visit wakes it in about a minute.
