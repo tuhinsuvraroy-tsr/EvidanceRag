@@ -13,7 +13,7 @@ requires-python = ">=3.14,<3.15"
 # Direct dependencies only. Exact versions of everything (incl. transitive) live in requirements-lock.txt.
 dependencies = [
     "pymupdf==2.2",               # PDF text extraction (AGPL-3.0: the reason this project is AGPL)
-    "psycopg[binary,pool]>=3.2",  # PostgreSQL (Supabase) metadata store
+    "psycopg[binary,pool]>=3.2",  # PostgreSQL (Neon) metadata store
     "numpy>=2.4",
     "pydantic>=2.14",
     "pydantic-settings>=2.16",

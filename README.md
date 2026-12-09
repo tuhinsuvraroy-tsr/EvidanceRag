@@ -50,7 +50,7 @@ flowchart LR
   API --> DS[DocumentService] & QA[QAService]
   DS --> EX[PyMuPDF extraction<br/>layout + headers + sections] --> CH[Chunker<br/>sentence / fixed tokens]
   CH --> EMB[Gemini embeddings<br/>768-d, task-typed]
-  EMB --> PG[(Supabase Postgres<br/>documents · pages · chunks · embeddings · PDFs)]
+  EMB --> PG[(Neon Postgres<br/>documents · pages · chunks · embeddings · PDFs)]
   EMB --> PC[(Pinecone<br/>vectors + location metadata)]
   QA --> RET[Retriever<br/>dense · BM25 · hybrid RRF] --> PC & PG
   QA --> GEN[Gemini generation<br/>structured JSON] --> VAL[Citation validator]
@@ -75,7 +75,7 @@ password; logs never contain document text or questions; secrets live only in en
 | Chunking | Own implementation | Exact-substring chunks with page ranges; sentence-packing or fixed token windows; configurable size/overlap |
 | Embeddings | Gemini `gemini-embedding-001`, 768-d | Asymmetric `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY` task types; Matryoshka truncation (re-normalised) |
 | Vector search | Pinecone serverless (cosine) | Managed, deployable; namespaces = collections; metadata filters for per-document scope |
-| Metadata | Supabase Postgres (psycopg 3) | Transactions, cascade deletes, stores embeddings so the index is rebuildable without re-embedding |
+| Metadata | Neon serverless Postgres (psycopg 3) | Transactions, cascade deletes, stores embeddings so the index is rebuildable without re-embedding; scales to zero and wakes on the next query |
 | Lexical retrieval | Own BM25 + reciprocal rank fusion | Exact identifiers (dataset names, "BLEU-4", numbers) |
 | Generation | Gemini `gemini-3.5-flash` (fallback `flash-lite`), JSON schema output | Structured answers with per-sentence citations; the model version that answered is recorded |
 | API / UI | FastAPI + Streamlit | Thin HTTP layer over services; UI talks only to the API |
@@ -86,7 +86,7 @@ No LangChain/LlamaIndex: every RAG step is implemented and testable in this repo
 
 ## Quick start (local)
 
-Requirements: Python **3.14**, a Gemini API key, a Pinecone API key, a Postgres database (Supabase free tier works).
+Requirements: Python **3.14**, a Gemini API key, a Pinecone API key, a Postgres database (Neon's free plan works).
 
 ```bash
 python3.14 -m venv .venv && source .venv/bin/activate
@@ -129,7 +129,7 @@ CLI equivalents: `evidencerag ingest paper.pdf`, `evidencerag ask "question"`, `
 ```bash
 pytest                                   # 136 offline tests (unit, integration, API, security, eval runner)
 pytest --cov=evidencerag --cov=evidencerag_eval
-set -a; . ./.env; set +a; pytest -m slow tests/e2e -s   # live: Supabase + Pinecone + Gemini, cleans up after itself
+set -a; . ./.env; set +a; pytest -m slow tests/e2e -s   # live: Neon + Pinecone + Gemini, cleans up after itself
 ```
 
 ## Evaluation
@@ -162,9 +162,18 @@ questions reuse document wording, so ceiling scores are expected. Real results a
 
 ## Deployment
 
-A single Docker image runs the API (loopback only) and the UI (port 7860), designed for Hugging Face Docker Spaces.
-Step-by-step: [deploy/huggingface/README.md](deploy/huggingface/README.md). All state lives in Postgres + Pinecone,
-so the container is stateless. Set `EVIDENCERAG_APP_PASSWORD` on any public deployment.
+A single Docker image runs the API (loopback only, protected by a per-container token) and the UI (on `$PORT`).
+All state lives in Postgres + Pinecone, so the container is stateless. It is deployed on Northflank as a
+*combined service* (build from this repository's Dockerfile and deploy in one step):
+
+1. Northflank → project → **Create new → Secret group**: add `EVIDENCERAG_LLM_API_KEY`, `EVIDENCERAG_PINECONE_API_KEY`,
+   `EVIDENCERAG_DATABASE_URL` (Neon *pooled* connection string), `EVIDENCERAG_APP_PASSWORD` and
+   `EVIDENCERAG_SOURCE_URL` (this repository's URL), restricted to runtime variables.
+2. **Create new → Combined service** → this GitHub repository and branch → build type **Dockerfile** (`/Dockerfile`,
+   context `/`) → port **7860**, HTTP, **public** → smallest plan with 512 MB RAM.
+3. Deploy. Northflank builds the image on every push and serves it at a `*.code.run` URL.
+
+Run the same image locally: `docker build -t evidencerag . && docker run --env-file .env -p 7860:7860 evidencerag`.
 
 ## Limitations
 
@@ -182,7 +191,7 @@ src/evidencerag_eval/   evaluation framework (benchmark schema, metrics, runner,
 frontend/               Streamlit UI (talks to the API only)
 evaluation/             benchmarks, experiment configs, results
 tests/                  unit · integration · security · e2e (live)
-deploy/                 container start script, Hugging Face Space README
+deploy/                 container start script
 ```
 
 ## Licence

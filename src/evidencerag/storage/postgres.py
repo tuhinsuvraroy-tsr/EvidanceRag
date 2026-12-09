@@ -1,15 +1,14 @@
-"""PostgreSQL (Supabase) implementation of the metadata repository.
+"""PostgreSQL (Neon) implementation of the metadata repository.
 
-Security notes:
-* Tables live in a dedicated ``evidencerag`` schema. Supabase's auto-generated REST API exposes the
-  ``public`` schema to anyone holding the project's anon key; a separate schema is not exposed.
-  Row Level Security is also enabled with no policies (defence in depth): only the database owner
-  role used by this backend can read the data.
+* Tables live in a dedicated ``evidencerag`` schema with Row Level Security enabled and no policies
+  (defence in depth): only the owner role used by this backend can read the data.
 * All SQL uses bound parameters — never string formatting of user input.
-* Connects through Supabase's *session pooler* (IPv4). Prepared statements are disabled so the code
-  also works through transaction-mode poolers. Autocommit avoids BEGIN/COMMIT round trips for single
-  statements (measured ~500 ms per query to the Tokyo region without it); multi-statement writes use
-  explicit ``conn.transaction()`` blocks.
+* Connects through Neon's pooled endpoint (PgBouncer, transaction mode), so prepared statements are
+  disabled. Autocommit avoids BEGIN/COMMIT round trips for single statements; multi-statement writes
+  use explicit ``conn.transaction()`` blocks.
+* Neon's free compute scales to zero after 5 idle minutes and wakes on the next query. The pool keeps
+  no connections while idle and validates each connection before use, so a suspended compute never
+  surfaces as an error.
 """
 
 from __future__ import annotations
@@ -124,16 +123,16 @@ def _to_record(row: dict) -> DocumentRecord:
 
 
 class PostgresRepository:
-    def __init__(self, conninfo: str, *, min_size: int = 1, max_size: int = 4) -> None:
+    def __init__(self, conninfo: str, *, min_size: int = 0, max_size: int = 4) -> None:
         self._pool = ConnectionPool(
             conninfo,
             min_size=min_size,
             max_size=max_size,
             kwargs={"prepare_threshold": None, "row_factory": dict_row, "autocommit": True},
-            # Validate a connection before handing it out: after the Space sleeps, the network blips or a
-            # paused Supabase project resumes, pooled connections may be dead — reconnect instead of failing.
+            # Validate a connection before handing it out: after the app sleeps, the network blips or Neon's
+            # compute scales to zero, pooled connections may be dead — reconnect instead of failing.
             check=ConnectionPool.check_connection,
-            max_idle=300,  # release idle connections (each holds a slot on Supabase's session pooler)
+            max_idle=120,  # close idle connections so an idle app holds nothing open on the database
             timeout=15,  # seconds to wait for a connection before raising PoolTimeout
             open=True,
             name="evidencerag",

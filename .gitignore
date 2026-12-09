@@ -30,21 +30,6 @@ evaluation/workspaces/
 evaluation/results/*
 !evaluation/results/README.md
 
-# Personal design notes and working documents (kept locally, not published)
-/ARCHITECTURE.md
-/CHANGELOG.md
-/CLAUDE.md
-/CONTRIBUTING.md
-/DECISIONS.md
-/EXPERIMENTS.md
-/LEARNING_LOG.md
-/PROJECT_SPEC.md
-/SECURITY.md
-/TASKS.md
-
-# AI-assistant / tool configuration
-.claude/
-
 # OS / editors
 .DS_Store
 Thumbs.db

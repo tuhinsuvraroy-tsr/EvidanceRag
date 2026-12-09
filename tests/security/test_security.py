@@ -148,4 +148,4 @@ def test_database_outage_returns_clear_503(services, monkeypatch):
         response = c.get("/api/documents")
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "database_unavailable"
-    assert "paused" in response.json()["error"]["message"]
+    assert "retry" in response.json()["error"]["message"]

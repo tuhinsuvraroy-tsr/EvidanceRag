@@ -1,5 +1,5 @@
 # EvidenceRAG — single container running the FastAPI backend (internal, 127.0.0.1:8000)
-# and the Streamlit UI (public, 0.0.0.0:7860). Built for Hugging Face Docker Spaces.
+# and the Streamlit UI (public, on $PORT; 7860 by default). Deployed on Northflank (public port 7860).
 #
 #   docker build -t evidencerag .
 #   docker run --env-file .env -p 7860:7860 evidencerag
@@ -10,7 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# Hugging Face Spaces run containers as UID 1000.
+# Run as an unprivileged user.
 RUN useradd --create-home --uid 1000 app
 WORKDIR /home/app/evidencerag
 
@@ -31,5 +31,5 @@ RUN chmod +x start.sh
 USER app
 EXPOSE 7860
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"7860\")}/_stcore/health', timeout=4)"
 CMD ["./start.sh"]

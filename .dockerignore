@@ -7,7 +7,6 @@ data/
 evaluation/workspaces/
 evaluation/corpus/
 .git/
-.claude/
 .pytest_cache/
 .ruff_cache/
 .coverage

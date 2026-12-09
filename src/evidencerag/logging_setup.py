@@ -32,5 +32,5 @@ def configure_logging(level: str = "INFO") -> None:
     root.addHandler(handler)
     root.setLevel(level.upper())
     # Third-party libraries can log request bodies at DEBUG; keep them quiet.
-    for noisy in ("httpx", "httpcore", "urllib3", "huggingface_hub", "multipart"):
+    for noisy in ("httpx", "httpcore", "urllib3", "multipart"):
         logging.getLogger(noisy).setLevel(logging.WARNING)

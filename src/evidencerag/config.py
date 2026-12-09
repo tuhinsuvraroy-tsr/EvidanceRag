@@ -1,7 +1,7 @@
 """Application configuration.
 
 All settings come from environment variables prefixed ``EVIDENCERAG_`` (or a local ``.env`` file;
-on Hugging Face Spaces, from Space secrets). Validated once at start-up so misconfiguration fails
+on Northflank, from a secret group). Validated once at start-up so misconfiguration fails
 loudly instead of mid-request. Secrets are ``SecretStr`` and never appear in ``public_summary``.
 """
 
@@ -56,7 +56,6 @@ class Settings(BaseSettings):
     pinecone_index: str = "evidencerag"
     pinecone_cloud: str = "aws"
     pinecone_region: str = "us-east-1"
-    supabase_secret_key: SecretStr | None = None  # not used by the app; kept so it is never logged
 
     # --- Upload / resource limits (security: resource exhaustion)
     max_upload_mb: int = Field(20, ge=1, le=200)
@@ -64,8 +63,8 @@ class Settings(BaseSettings):
     max_files_per_request: int = Field(10, ge=1, le=50)
     max_question_chars: int = Field(2000, ge=10)
     max_documents: int = Field(200, ge=1)
-    # Supabase Free includes 500 MB of database; keep headroom for indexes and WAL.
-    max_total_storage_mb: int = Field(350, ge=1)
+    # Neon Free includes 1 GB per project; keep headroom for indexes and WAL.
+    max_total_storage_mb: int = Field(800, ge=1)
 
     # --- Embeddings
     embedding_backend: EmbeddingBackend = "gemini"
@@ -159,7 +158,7 @@ class Settings(BaseSettings):
         if self.vector_backend == "pinecone":
             flows.append("Embedding vectors and chunk location metadata (no text) → Pinecone")
         if self.metadata_backend == "postgres":
-            flows.append("Original PDFs, extracted text and chunks → your Postgres database (Supabase)")
+            flows.append("Original PDFs, extracted text and chunks → your Postgres database (Neon)")
         return flows
 
     def public_summary(self) -> dict:

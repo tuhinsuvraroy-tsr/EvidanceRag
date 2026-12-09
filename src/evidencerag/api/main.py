@@ -95,8 +95,8 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
         log.error("Database unavailable: %s", type(exc).__name__)
         return JSONResponse(status_code=503, content={"error": {
             "code": "database_unavailable",
-            "message": "The database is unreachable. If it is a free Supabase project it may be paused after a week "
-                       "of inactivity — resume it from the Supabase dashboard, then retry.",
+            "message": "The database is unreachable right now. Please retry in a few seconds. If this persists, "
+                       "the database's free monthly compute or transfer allowance may be used up.",
         }})
 
     @app.exception_handler(HTTPException)

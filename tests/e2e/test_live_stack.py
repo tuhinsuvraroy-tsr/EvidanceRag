@@ -1,4 +1,4 @@
-"""End-to-end test against the REAL services (Supabase Postgres, Pinecone, Gemini).
+"""End-to-end test against the REAL services (Neon Postgres, Pinecone, Gemini).
 
 Run explicitly:  set -a; . ./.env; set +a; pytest -m slow tests/e2e -s
 Uses an isolated collection ("e2e-test") and deletes everything it creates. Costs: a few thousand

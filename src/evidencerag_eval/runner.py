@@ -3,7 +3,7 @@
 One experiment = one YAML config = one controlled set of variables (chunking, embedding, retrieval,
 generation). The runner:
   1. builds an ISOLATED pipeline (in-memory metadata + exact in-memory vector search) using the
-     product's own ingestion/retrieval/QA services — production data in Supabase/Pinecone is never
+     product's own ingestion/retrieval/QA services — production data in Postgres/Pinecone is never
      touched, and many configurations can be compared cheaply;
   2. ingests the corpus PDFs, locates every gold quote in the extracted text (fails loudly if a quote
      cannot be found — that is an annotation error, not a system error);

@@ -1,6 +1,6 @@
 """Metadata repository: the system of record for documents, pages, chunks and stored embeddings.
 
-Postgres (Supabase) is the source of truth. Pinecone is a *derived* search index that can always be
+Postgres (Neon) is the source of truth. Pinecone is a *derived* search index that can always be
 rebuilt from the embeddings stored here — without paying to re-embed.
 
 ``InMemoryRepository`` implements the same interface for tests and offline development.
