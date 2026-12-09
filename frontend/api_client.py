@@ -48,7 +48,10 @@ def signed_in_user() -> dict | None:
 def _request(method: str, path: str, **kwargs) -> httpx.Response:
     headers = kwargs.pop("headers", {}) | {"x-evidencerag-client": _session_id()}
     auth = st.session_state.get("auth")
-    if auth:
+    explicit = kwargs.pop("session_token", None)  # checking a remembered token before it is in use
+    if explicit:
+        headers["x-evidencerag-session"] = explicit
+    elif auth:
         headers["x-evidencerag-session"] = auth["token"]
     try:
         response = _client().request(method, path, headers=headers, **kwargs)
@@ -66,6 +69,7 @@ def _request(method: str, path: str, **kwargs) -> httpx.Response:
         if error.get("code") == "session_expired" and auth:
             # The sign-in ended (expired, or signed out elsewhere): go back to the sign-in screen.
             st.session_state.pop("auth", None)
+            st.session_state.forget_cookie = True
             st.session_state.auth_notice = "Your session has ended. Please sign in again."
             st.rerun()
         raise ApiError(error.get("code", "http_error"), error.get("message", f"HTTP {response.status_code}"),
@@ -93,6 +97,11 @@ def google_login(credential: str) -> dict:
 def register(username: str, email: str, password: str, signup_code: str | None = None) -> dict:
     body = {"username": username, "email": email, "password": password, "signup_code": signup_code or None}
     return _request("POST", "/api/auth/register", json=body).json()
+
+
+def me(session_token: str) -> dict:
+    """The user a session token belongs to (raises ApiError 401 when it expired or was revoked)."""
+    return _request("GET", "/api/auth/me", session_token=session_token).json()
 
 
 def logout() -> None:
@@ -171,11 +180,3 @@ def ask(question: str, collection: str, doc_ids: list[str] | None, top_k: int, m
 
 def reconcile() -> dict:
     return _request("POST", "/api/maintenance/reconcile").json()
-
-
-def evaluation_runs() -> list[dict]:
-    return _request("GET", "/api/evaluation/runs").json()
-
-
-def evaluation_run(run_id: str) -> dict:
-    return _request("GET", f"/api/evaluation/runs/{run_id}").json()

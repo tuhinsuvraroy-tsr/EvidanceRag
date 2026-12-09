@@ -325,3 +325,16 @@ def test_google_verifier_rejects_bad_tokens(monkeypatch):
     with pytest.raises(Unauthorized) as exc:
         verify_google_id_token("x" * 40, GOOGLE_CLIENT)
     assert exc.value.code == "google_invalid"
+
+
+def test_a_sign_in_lasts_30_days_per_device(app_client):
+    first = app_client.post("/api/auth/register", json={"username": "alice", "email": "alice@example.com",
+                                                        "password": TEST_PASSWORD}).json()
+    lifetime = datetime.fromisoformat(first["expires_at"]) - datetime.now(UTC)
+    assert timedelta(days=29, hours=23) < lifetime <= timedelta(days=30)
+    # A second device gets its own session; signing out on one leaves the other signed in.
+    second = app_client.post("/api/auth/login", json={"login": "alice", "password": TEST_PASSWORD}).json()
+    assert second["token"] != first["token"]
+    app_client.post("/api/auth/logout", headers={"x-evidencerag-session": first["token"]})
+    assert app_client.get("/api/auth/me", headers={"x-evidencerag-session": first["token"]}).status_code == 401
+    assert app_client.get("/api/auth/me", headers={"x-evidencerag-session": second["token"]}).status_code == 200

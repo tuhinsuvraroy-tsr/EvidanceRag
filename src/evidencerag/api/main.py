@@ -5,14 +5,12 @@ Run:  uvicorn evidencerag.api.main:app --host 127.0.0.1 --port 8000
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Annotated
 
 import psycopg
@@ -44,8 +42,6 @@ from evidencerag.services.documents import ConsistencyReport
 log = logging.getLogger(__name__)
 DOC_ID = Annotated[str, PathParam(pattern=r"^[0-9a-f]{16}$")]
 CONV_ID = Annotated[str, PathParam(pattern=r"^[0-9a-f]{16}$")]
-RUN_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
-RESULTS_DIR = Path("evaluation/results")
 
 
 def create_app(services: AppServices | None = None, settings: Settings | None = None) -> FastAPI:
@@ -371,33 +367,6 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
                              top_k=body.top_k, mode=body.mode, owner_id=user.user_id, model=body.model)
         message = s.accounts.record_answer(user, body.conversation_id, result.question, result.model_dump(mode="json"))
         return AskResponse(**result.model_dump(), conversation_id=message.conv_id, message_id=message.message_id)
-
-    # ------------------------------------------------------------------ evaluation results (read-only)
-
-    @app.get("/api/evaluation/runs", dependencies=[Depends(current_user)])
-    def evaluation_runs() -> list[dict]:
-        runs = []
-        if RESULTS_DIR.is_dir():
-            for path in sorted(RESULTS_DIR.iterdir(), reverse=True):
-                summary = path / "summary.json"
-                if path.is_dir() and summary.is_file():
-                    runs.append(json.loads(summary.read_text()))
-        return runs
-
-    @app.get("/api/evaluation/runs/{run_id}", dependencies=[Depends(current_user)])
-    def evaluation_run(run_id: str) -> dict:
-        if not RUN_ID_RE.match(run_id):
-            raise NotFound("Run not found.")
-        base = RESULTS_DIR.resolve()
-        path = (base / run_id).resolve()
-        if base not in path.parents or not (path / "summary.json").is_file():
-            raise NotFound("Run not found.")
-        per_question = path / "per_question.jsonl"
-        return {
-            "summary": json.loads((path / "summary.json").read_text()),
-            "per_question": [json.loads(line) for line in per_question.read_text().splitlines() if line.strip()]
-            if per_question.is_file() else [],
-        }
 
     return app
 

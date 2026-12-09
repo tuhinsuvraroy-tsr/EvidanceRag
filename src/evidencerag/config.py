@@ -127,7 +127,7 @@ class Settings(BaseSettings):
     # When set, creating an account requires this code (keeps a public demo invite-only).
     signup_code: SecretStr | None = None
     max_users: int = Field(100, ge=1)
-    session_ttl_hours: int = Field(168, ge=1, le=24 * 90)  # how long a sign-in stays valid (default 7 days)
+    session_ttl_hours: int = Field(720, ge=1, le=24 * 90)  # how long a sign-in stays valid (default 30 days)
     # OAuth 2.0 Web client ID from Google Cloud (public, not a secret). Enables "Continue with Google".
     google_client_id: str | None = None
 

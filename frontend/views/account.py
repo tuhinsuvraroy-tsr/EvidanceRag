@@ -39,6 +39,7 @@ with middle:
 
     def signed_in(auth: dict) -> None:
         st.session_state.auth = auth
+        st.session_state.pop("forget_cookie", None)
         st.session_state.setdefault("after_sign_in", "ask")
         st.rerun()
 

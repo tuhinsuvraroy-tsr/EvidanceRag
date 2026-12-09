@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 
 import api_client as api
-import pandas as pd
 import streamlit as st
 import ui
+from doc_table import document_table
 
 ui.header("Your documents", "Upload text-based PDFs. Each file is checked, read page by page and indexed for "
           "questions. Open any of them to read the original.")
@@ -115,7 +115,7 @@ with st.container(border=True):
 
 
 @st.fragment(run_every=3)
-def document_table() -> None:
+def library() -> None:
     try:
         docs = api.documents()
     except api.ApiError as exc:
@@ -126,33 +126,34 @@ def document_table() -> None:
     if not docs:
         st.markdown('<div class="er-note">No documents yet. Upload a PDF above.</div>', unsafe_allow_html=True)
         return
-    table = pd.DataFrame([{
-        "Document": d["filename"],
-        "Collection": d["collection"],
-        "Status": ui.DOC_STATUS.get(d["status"], (d["status"], ""))[0],
-        "Pages": d["page_count"],
-        "Chunks": d["n_chunks"] if d["status"] == "ready" else None,
-        "Uploaded": d["created_at"][:16].replace("T", " "),
-        "Notes": (d["error_message"] if d["status"] == "failed"
+    rows = [{
+        "id": d["doc_id"],
+        "name": d["filename"],
+        "collection": d["collection"],
+        "status": ui.DOC_STATUS.get(d["status"], (d["status"], ""))[0],
+        "tone": ui.DOC_STATUS.get(d["status"], (d["status"], "info"))[1],
+        "pages": d["page_count"],
+        "passages": d["n_chunks"] if d["status"] == "ready" else None,
+        "uploaded": d["created_at"][:16].replace("T", " "),
+        "notes": (d["error_message"] if d["status"] == "failed"
                   else f"{len(d['warnings'])} warning(s)" if d["warnings"] else ""),
-    } for d in docs])
-    table["Pages"] = table["Pages"].astype("Int64")
-    table["Chunks"] = table["Chunks"].astype("Int64")
-    event = st.dataframe(table, hide_index=True, use_container_width=True, on_select="rerun",
-                         selection_mode="single-row", key=f"doc_table_{st.session_state.get('table_version', 0)}",
-                         column_config={"Pages": st.column_config.NumberColumn(format="%d"),
-                                        "Chunks": st.column_config.NumberColumn(format="%d")})
-    rows = event.selection.rows if event and event.selection else []
-    selected = docs[rows[0]]["doc_id"] if rows else None
-    if selected != st.session_state.get("selected_doc"):
-        # The table lives in an auto-refreshing fragment; the details panel lives outside it,
-        # so a selection change needs a full-page rerun to show (or hide) the details.
-        st.session_state.selected_doc = selected
+    } for d in docs]
+    current = st.session_state.get("selected_doc")
+    event = document_table(rows, current, key=f"doc_table_{st.session_state.get('table_version', 0)}")
+    if event.open:
+        # Double-click / Enter: select the document and open its PDF (the dialog lives outside this fragment).
+        st.session_state.selected_doc = event.open
+        st.session_state.open_pdf = event.open
         st.rerun(scope="app")
-    st.caption("Select a document to open it, see its details, reprocess or delete it.")
+    if event.select and event.select != current:
+        # The table lives in an auto-refreshing fragment; the details panel lives outside it,
+        # so a selection change needs a full-page rerun to show the details.
+        st.session_state.selected_doc = event.select
+        st.rerun(scope="app")
+    st.caption("Double-click a document to read the PDF. Click once to see its details, reprocess or delete it.")
 
 
-document_table()
+library()
 
 # ----------------------------------------------------------------------------- details
 
@@ -186,6 +187,8 @@ if selected:
             if a0.button("Open PDF", type="primary", use_container_width=True, icon=":material/picture_as_pdf:",
                          disabled=doc["status"] == "deleting"):
                 view_pdf(doc)
+            elif st.session_state.pop("open_pdf", None) == doc["doc_id"] and doc["status"] != "deleting":
+                view_pdf(doc)  # opened by double-clicking the row
             if a1.button("Reprocess", use_container_width=True,
                          disabled=doc["status"] in ("pending", "processing", "deleting")):
                 try:

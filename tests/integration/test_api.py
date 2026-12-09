@@ -78,7 +78,6 @@ def test_validation_errors(client):
     assert client.post("/api/ask", json={"question": "x", "collection": "../etc"}).json()["error"]["code"] == "invalid_collection"
     assert client.get("/api/documents/../../etc/passwd").status_code == 404
     assert client.get("/api/documents/not-a-hex-id").status_code == 422
-    assert client.get("/api/evaluation/runs/..%2F..%2Fetc").status_code == 404
 
 
 def test_token_required_when_configured(services):

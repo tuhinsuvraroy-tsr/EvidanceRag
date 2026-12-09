@@ -24,7 +24,6 @@ RUN pip install --no-deps .
 
 COPY --chown=app:app frontend ./frontend
 COPY --chown=app:app .streamlit ./.streamlit
-COPY --chown=app:app evaluation/results ./evaluation/results
 COPY --chown=app:app deploy/start.sh ./start.sh
 RUN chmod +x start.sh
 

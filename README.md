@@ -35,8 +35,8 @@ EvidenceRAG is two things, kept architecturally separate:
 | Ask: cross-document answer with validated citations | Original page behind a citation |
 |---|---|
 | ![Ask](docs/screenshots/ask-comparison.jpg) | ![Source page](docs/screenshots/source-page.jpg) |
-| **Evaluation runs with 95 % CIs** (synthetic self-test) | **System & privacy: data flows, consistency** |
-| ![Evaluation](docs/screenshots/evaluation.jpg) | ![System](docs/screenshots/system-privacy.jpg) |
+| **System & privacy: data flows, consistency** | |
+| ![System](docs/screenshots/system-privacy.jpg) | |
 
 The 68 s latency visible in the first screenshot was caused by Gemini rate-limit waits; it led to the retry budget and
 a fallback model. Typical answers now take 3–7 s.
@@ -46,7 +46,7 @@ a fallback model. Typical answers now take 3–7 s.
 ```mermaid
 flowchart LR
   subgraph UI["Streamlit UI (public :7860)"]
-    Ask & Docs[Documents] & Eval[Evaluation] & Sys[System]
+    Ask & Docs[Documents] & Sys[System]
   end
   UI -->|HTTP + bearer token + user session| API["FastAPI (127.0.0.1:8000)"]
   API --> AC[AccountService<br/>users · sessions · chats] --> PG
@@ -132,8 +132,7 @@ extractive and lexical only.
 2. **Ask** → choose a collection, optionally limit to specific documents, ask. The answer shows a status badge,
    sentences with citation chips, and the ranked evidence (rank, score type, page, section). *View source page*
    renders the original PDF page.
-3. **Evaluation** → browse experiment runs with confidence intervals and per-question results.
-4. **System & privacy** → models, configuration, where data is sent, and the storage consistency report.
+3. **System & privacy** → models, configuration, where data is sent, and the storage consistency report.
 
 CLI equivalents: `evidencerag ingest paper.pdf`, `evidencerag ask "question"`, `evidencerag reconcile`,
 `evidencerag rebuild-index`, `evidencerag status`.
@@ -207,8 +206,8 @@ Run the same image locally: `docker build -t evidencerag . && docker run --env-f
   one per 64 passages); a one-time $10 OpenRouter credit raises it to 1,000. Free models can be withdrawn, which
   would require re-embedding (`evidencerag reembed` after changing the model).
 * Single-process rate limiting and background ingestion (fine for a demo, not for multi-worker production).
-* Sign-in lasts for the browser tab: reloading the page asks you to sign in again (your documents and chats stay
-  saved). No password reset or e-mail verification yet.
+* A sign-in is remembered on each device for 30 days (a first-party cookie, `SameSite=Strict`); the token itself is
+  stored server-side only as a hash. No password reset or e-mail verification yet.
 * Each question in a chat is answered on its own; earlier questions are saved but not used as conversation context.
 
 ## Repository map
