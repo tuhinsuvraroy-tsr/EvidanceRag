@@ -36,8 +36,9 @@ class GeminiEmbedder:
         api_key: str,
         *,
         client: httpx.Client | None = None,
-        max_retries: int = 4,
-        max_total_wait_s: float = 45.0,
+        max_retries: int = 12,
+        document_wait_s: float = 600.0,
+        query_wait_s: float = 20.0,
     ) -> None:
         if not api_key:
             raise EmbeddingError("Missing Gemini API key (EVIDENCERAG_LLM_API_KEY).", code="missing_credentials")
@@ -45,7 +46,10 @@ class GeminiEmbedder:
         self._key = api_key
         self._client = client or httpx.Client(base_url=GEMINI_BASE_URL, timeout=60)
         self._max_retries = max_retries
-        self._max_total_wait_s = max_total_wait_s
+        # Ingestion runs in the background, so document batches may wait out per-minute quotas;
+        # an interactive question must not hang.
+        self._document_wait_s = document_wait_s
+        self._query_wait_s = query_wait_s
         self.info = EmbedderInfo(
             backend="gemini",
             model=config.model,
@@ -55,7 +59,7 @@ class GeminiEmbedder:
             query_task="RETRIEVAL_QUERY",
         )
 
-    def _post(self, path: str, body: dict) -> dict:
+    def _post(self, path: str, body: dict, budget_s: float) -> dict:
         delay = 1.0
         started = time.perf_counter()
         for attempt in range(self._max_retries + 1):
@@ -74,14 +78,14 @@ class GeminiEmbedder:
                         f"Gemini embedding API returned HTTP {response.status_code}: {message[:200]}"
                     )
             wait = retry_delay_s(response, delay)
-            if time.perf_counter() - started + wait > self._max_total_wait_s:
+            if time.perf_counter() - started + wait > budget_s:
                 raise EmbeddingError("Gemini embedding API is rate limited; try again shortly.", code="embedding_rate_limited")
             log.warning("Gemini embedding retry %d in %.1fs after transient failure", attempt + 1, wait)
             time.sleep(wait)
             delay *= 2
         raise EmbeddingError("Gemini embedding API failed after retries.")  # pragma: no cover
 
-    def _embed(self, texts: list[str], task: str) -> np.ndarray:
+    def _embed(self, texts: list[str], task: str, budget_s: float) -> np.ndarray:
         model = f"models/{self._config.model}"
         vectors: list[list[float]] = []
         batch = min(self._config.batch_size, _MAX_BATCH)
@@ -95,7 +99,7 @@ class GeminiEmbedder:
                 }
                 for text in texts[i : i + batch]
             ]
-            data = self._post(f"/{model}:batchEmbedContents", {"requests": requests})
+            data = self._post(f"/{model}:batchEmbedContents", {"requests": requests}, budget_s)
             embeddings = data.get("embeddings", [])
             if len(embeddings) != len(requests):
                 raise EmbeddingError("Gemini returned a different number of embeddings than requested.")
@@ -108,7 +112,7 @@ class GeminiEmbedder:
     def embed_documents(self, texts: list[str]) -> np.ndarray:
         if not texts:
             return np.zeros((0, self.info.dim), dtype=np.float32)
-        return self._embed(texts, self.info.document_task)
+        return self._embed(texts, self.info.document_task, self._document_wait_s)
 
     def embed_query(self, text: str) -> np.ndarray:
-        return self._embed([text], self.info.query_task)[0]
+        return self._embed([text], self.info.query_task, self._query_wait_s)[0]

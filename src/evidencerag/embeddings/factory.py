@@ -18,6 +18,11 @@ def create_embedder(settings: Settings) -> Embedder:
     config = settings.embedding
     if config.backend == "hashing":
         return HashingEmbedder(dim=config.dim)
+    if config.backend == "openrouter":
+        from evidencerag.embeddings.openrouter import OpenRouterEmbedder
+
+        key = settings.openrouter_api_key.get_secret_value() if settings.openrouter_api_key else ""
+        return OpenRouterEmbedder(config, key, app_url=settings.source_url)
     from evidencerag.embeddings.gemini import GeminiEmbedder
 
     key = settings.llm_api_key.get_secret_value() if settings.llm_api_key else ""

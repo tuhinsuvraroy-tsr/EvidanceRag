@@ -47,7 +47,7 @@ COLLECTION = "eval"
 
 
 class EmbeddingSpec(BaseModel):
-    backend: Literal["gemini", "hashing"] = "gemini"
+    backend: Literal["openrouter", "gemini", "hashing"] = "gemini"
     model: str = "gemini-embedding-001"
     dim: int = 768
 

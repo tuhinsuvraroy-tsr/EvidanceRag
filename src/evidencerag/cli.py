@@ -4,6 +4,7 @@
   evidencerag status          counts + consistency check (read-only)
   evidencerag reconcile       repair Postgres ↔ Pinecone inconsistencies
   evidencerag rebuild-index   re-upsert every ready document's vectors from stored embeddings
+  evidencerag reembed         re-embed documents from another embedding model or that failed on quota/outage
   evidencerag ingest FILE.pdf [--collection NAME]
   evidencerag ask "question" [--collection NAME]
   evidencerag claim-documents USERNAME_OR_EMAIL   give documents uploaded before accounts existed to a user
@@ -29,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status")
     sub.add_parser("reconcile")
     sub.add_parser("rebuild-index")
+    sub.add_parser("reembed")
     p = sub.add_parser("ingest")
     p.add_argument("files", nargs="+", type=Path)
     p.add_argument("--collection", default="default")
@@ -53,6 +55,10 @@ def main(argv: list[str] | None = None) -> int:
             print(services.documents.reconcile().model_dump_json(indent=2))
         elif args.command == "rebuild-index":
             print("Rebuilt:", services.documents.rebuild_index())
+        elif args.command == "reembed":
+            for doc_id, outcome in services.documents.reembed_outdated():
+                print(f"{doc_id}: {outcome}")
+            print("Done.")
         elif args.command == "ingest":
             for path in args.files:
                 record = services.documents.submit(path.name, path.read_bytes(), args.collection)

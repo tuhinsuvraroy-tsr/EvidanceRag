@@ -17,7 +17,7 @@ ChunkStrategy = Literal["fixed_tokens", "sentence"]
 RetrievalMode = Literal["dense", "bm25", "hybrid"]
 # "auto": pick one of the above per question (retrieval/router.py).
 RetrievalChoice = Literal["auto", "dense", "bm25", "hybrid"]
-EmbeddingBackend = Literal["gemini", "hashing"]
+EmbeddingBackend = Literal["openrouter", "gemini", "hashing"]
 LLMProviderName = Literal["gemini", "mock"]
 VectorBackend = Literal["pinecone", "memory"]
 MetadataBackend = Literal["postgres", "memory"]
@@ -39,8 +39,8 @@ class ChunkingConfig(BaseModel):
 
 
 class EmbeddingConfig(BaseModel):
-    backend: EmbeddingBackend = "gemini"
-    model: str = "gemini-embedding-001"
+    backend: EmbeddingBackend = "openrouter"
+    model: str = "nvidia/nemotron-3.5-embed-1b:free"
     dim: int = Field(768, ge=8, le=3072)
     batch_size: int = Field(64, ge=1, le=100)
 
@@ -55,7 +55,8 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     vector_backend: VectorBackend = "pinecone"
     pinecone_api_key: SecretStr | None = None
-    pinecone_index: str = "evidencerag"
+    # One index per embedding model: vectors from different models must never share an index.
+    pinecone_index: str = "evidencerag-nemotron"
     pinecone_cloud: str = "aws"
     pinecone_region: str = "us-east-1"
 
@@ -70,8 +71,10 @@ class Settings(BaseSettings):
     max_total_storage_mb: int = Field(800, ge=1)
 
     # --- Embeddings
-    embedding_backend: EmbeddingBackend = "gemini"
-    embedding_model: str = "gemini-embedding-001"
+    # Free NVIDIA Nemotron model through OpenRouter (see embeddings/openrouter.py); "gemini" is still supported.
+    embedding_backend: EmbeddingBackend = "openrouter"
+    embedding_model: str = "nvidia/nemotron-3.5-embed-1b:free"
+    openrouter_api_key: SecretStr | None = None
     embedding_dim: int = Field(768, ge=8, le=3072)
     embedding_batch_size: int = Field(64, ge=1, le=100)
 
@@ -166,6 +169,8 @@ class Settings(BaseSettings):
             missing.append("EVIDENCERAG_DATABASE_URL")
         if self.vector_backend == "pinecone" and self.pinecone_api_key is None:
             missing.append("EVIDENCERAG_PINECONE_API_KEY")
+        if self.embedding_backend == "openrouter" and self.openrouter_api_key is None:
+            missing.append("EVIDENCERAG_OPENROUTER_API_KEY")
         if (self.embedding_backend == "gemini" or self.llm_provider == "gemini") and self.llm_api_key is None:
             missing.append("EVIDENCERAG_LLM_API_KEY")
         return missing
@@ -175,6 +180,9 @@ class Settings(BaseSettings):
         flows = []
         if self.embedding_backend == "gemini":
             flows.append("Chunk text and questions → Google Gemini embedding API")
+        if self.embedding_backend == "openrouter":
+            flows.append(f"Chunk text and questions → OpenRouter ({self.embedding_model}); NVIDIA's free endpoint "
+                         "may log and use inputs under its trial terms")
         if self.llm_provider == "gemini":
             flows.append("Questions and retrieved passages → Google Gemini generation API")
         if self.vector_backend == "pinecone":

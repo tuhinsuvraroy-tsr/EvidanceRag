@@ -52,7 +52,7 @@ flowchart LR
   API --> AC[AccountService<br/>users · sessions · chats] --> PG
   API --> DS[DocumentService] & QA[QAService]
   DS --> EX[PyMuPDF extraction<br/>layout + headers + sections] --> CH[Chunker<br/>sentence / fixed tokens]
-  CH --> EMB[Gemini embeddings<br/>768-d, task-typed]
+  CH --> EMB[NVIDIA Nemotron embeddings via OpenRouter<br/>768-d Matryoshka]
   EMB --> PG[(Neon Postgres<br/>documents · pages · chunks · embeddings · PDFs<br/>users · chats)]
   EMB --> PC[(Pinecone<br/>vectors + location metadata)]
   QA --> RET[Retriever<br/>dense · BM25 · hybrid RRF] --> PC & PG
@@ -86,7 +86,7 @@ or closed (`EVIDENCERAG_ALLOW_SIGNUP=false`).
 |---|---|---|
 | PDF extraction | PyMuPDF 2.2 | Fast, accurate text blocks with coordinates → column-aware reading order, header/footer removal, page labels |
 | Chunking | Own implementation | Exact-substring chunks with page ranges; sentence-packing or fixed token windows; configurable size/overlap |
-| Embeddings | Gemini `gemini-embedding-001`, 768-d | Asymmetric `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY` task types; Matryoshka truncation (re-normalised) |
+| Embeddings | NVIDIA `nemotron-3.5-embed-1b` (free, via OpenRouter), first 768 of 2048 dims, re-normalised | Free; batched requests; ingestion waits out rate limits instead of failing; passages refused by the provider's content filter stay keyword-searchable. `gemini-embedding-001` remains a supported backend |
 | Vector search | Pinecone serverless (cosine) | Managed, deployable; namespaces = collections; metadata filters for per-document scope |
 | Metadata | Neon serverless Postgres (psycopg 3) | Transactions, cascade deletes, stores embeddings so the index is rebuildable without re-embedding; scales to zero and wakes on the next query |
 | Lexical retrieval | Own BM25 + reciprocal rank fusion | Exact identifiers (dataset names, "BLEU-4", numbers) |
@@ -166,10 +166,13 @@ citation precision/recall and a lexical answer-overlap proxy; correctness and fa
 | Retrieval | Recall@5 | MRR | nDCG@5 |
 |---|---|---|---|
 | dense (gemini-embedding-001, 768-d) | 1.000 [1.00, 1.00] | 0.864 [0.73, 1.00] | 0.876 [0.78, 0.96] |
+| dense (nemotron-3.5-embed-1b, 768-d) | 1.000 [1.00, 1.00] | 0.955 [0.86, 1.00] | 0.942 [0.86, 1.00] |
+| hybrid (nemotron-3.5-embed-1b + BM25) | 1.000 [1.00, 1.00] | 0.955 [0.86, 1.00] | 0.959 [0.89, 1.00] |
 | BM25 | 1.000 [1.00, 1.00] | 0.909 [0.77, 1.00] | 0.933 [0.83, 1.00] |
 | hybrid (RRF) | 1.000 [1.00, 1.00] | 0.909 [0.77, 1.00] | 0.931 [0.85, 1.00] |
 
-Paired dense→BM25 difference in MRR: +0.045, 95 % CI [−0.14, +0.23] — no reliable difference. Generation
+Paired dense→BM25 difference in MRR: +0.045, 95 % CI [−0.14, +0.23] — no reliable difference. Gemini→Nemotron
+(dense): +0.091, 95 % CI [+0.00, +0.23] — also no reliable difference on 11 questions. Generation
 (gemini-3.5-flash-lite): 11/11 answerable questions answered, 3/3 unanswerable correctly declined, citation precision
 and recall 1.00, no fabricated citations. These numbers only show that the pipeline works end to end; the synthetic
 questions reuse document wording, so ceiling scores are expected. Real results await the human-verified benchmark.
@@ -181,7 +184,7 @@ All state — documents, accounts and chats — lives in Postgres + Pinecone, so
 deployed on Render's free web-service plan from [`render.yaml`](render.yaml):
 
 1. Render dashboard → **New → Blueprint** → connect this GitHub repository.
-2. Enter the secrets Render asks for: `EVIDENCERAG_LLM_API_KEY`, `EVIDENCERAG_PINECONE_API_KEY`,
+2. Enter the secrets Render asks for: `EVIDENCERAG_LLM_API_KEY`, `EVIDENCERAG_PINECONE_API_KEY`, `EVIDENCERAG_OPENROUTER_API_KEY`,
    `EVIDENCERAG_DATABASE_URL` (Neon *pooled* connection string) and `EVIDENCERAG_SOURCE_URL` (this repository's URL).
 3. Apply. Render builds the Dockerfile, serves the app at `https://<name>.onrender.com` and redeploys on every push.
 4. Optional, for **Continue with Google**: in Google Cloud → Credentials → your OAuth *Web application* client, add the
@@ -198,7 +201,11 @@ Run the same image locally: `docker build -t evidencerag . && docker run --env-f
 * Text-based PDFs only; scanned PDFs are rejected with a clear message (no OCR yet). Tables/equations are linearised.
 * Citation checking is lexical (word overlap + numbers), not semantic entailment.
 * The similarity-threshold abstention gate is off until calibrated on a dev split.
-* Document text is sent to Google (embeddings, generation) and vectors to Pinecone — do not upload confidential documents to a public demo.
+* Document text is sent to OpenRouter/NVIDIA (embeddings; NVIDIA's free endpoint may log and use inputs) and Google
+  (answers), and vectors to Pinecone — do not upload confidential documents to a public demo.
+* The free embedding model allows 50 requests a day per OpenRouter account (each new question uses one; each upload
+  one per 64 passages); a one-time $10 OpenRouter credit raises it to 1,000. Free models can be withdrawn, which
+  would require re-embedding (`evidencerag reembed` after changing the model).
 * Single-process rate limiting and background ingestion (fine for a demo, not for multi-worker production).
 * Sign-in lasts for the browser tab: reloading the page asks you to sign in again (your documents and chats stay
   saved). No password reset or e-mail verification yet.

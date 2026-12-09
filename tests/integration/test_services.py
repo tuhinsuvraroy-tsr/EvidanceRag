@@ -203,3 +203,40 @@ def test_partial_and_ambiguous_statuses(services):
                                                            "clarification_question": "Which model?"})])
     ambiguous = services.qa.answer("How long was it trained?")
     assert ambiguous.status == "ambiguous" and ambiguous.message == "Which model?"
+
+
+def test_model_change_never_mixes_vector_spaces_and_can_be_reembedded(services):
+    from evidencerag.embeddings.hashing import HashingEmbedder
+    from evidencerag.services.documents import DocumentService
+
+    doc = services.documents.submit("paper.pdf", pf.research_paper_pdf(), "default")
+    assert services.documents.process(doc.doc_id).status == "ready"
+    # Same dimension, different model: stored vectors must not be copied into the index.
+    other = HashingEmbedder(dim=services.settings.embedding_dim)
+    other.info = other.info.model_copy(update={"model": "another-model"})
+    swapped = DocumentService(services.repo, services.vectors, other, services.counter, services.settings,
+                              visibility_timeout_s=0.0)
+    report = swapped.reconcile(startup=True)
+    assert report.embedding_model_changed == [doc.doc_id] and not report.consistent
+    stale = swapped.get(doc.doc_id)
+    assert stale.status == "failed" and stale.error_code == "embedding_model_changed"
+    assert services.vectors.list_ids("default", prefix=f"{doc.doc_id}-") == []
+    assert swapped.reembed_outdated() == [(doc.doc_id, "ready")]
+    assert swapped.get(doc.doc_id).embedding_fingerprint == other.info.fingerprint
+
+
+def test_passages_refused_by_the_embedder_are_left_out_of_the_index(services):
+    real = services.embedder.embed_documents
+
+    def refuse_second(texts):
+        vectors = real(texts)
+        vectors[1] = 0.0  # what OpenRouterEmbedder returns for a passage its content filter rejected
+        return vectors
+
+    services.documents._embedder.embed_documents = refuse_second
+    doc = services.documents.process(services.documents.submit("paper.pdf", pf.research_paper_pdf(), "default").doc_id)
+    assert doc.status == "ready" and any("content filter" in w for w in doc.warnings)
+    indexed = services.vectors.list_ids("default", prefix=f"{doc.doc_id}-")
+    assert len(indexed) == doc.n_chunks - 1
+    report = services.documents.reconcile()
+    assert report.consistent and report.documents_reindexed == []  # no endless re-index of the refused passage

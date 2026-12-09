@@ -152,3 +152,100 @@ def test_gemini_embedder_errors():
     with pytest.raises(EmbeddingError) as exc:
         GeminiEmbedder(EmbeddingConfig(), "")
     assert exc.value.code == "missing_credentials"
+
+
+# ----------------------------------------------------------------------------- OpenRouter embedder
+
+
+def or_embedder(handler, **kw):
+    from evidencerag.embeddings.openrouter import OPENROUTER_BASE_URL, OpenRouterEmbedder
+
+    client = httpx.Client(base_url=OPENROUTER_BASE_URL, transport=httpx.MockTransport(handler))
+    config = EmbeddingConfig(backend="openrouter", model="nvidia/nemotron-3.5-embed-1b:free", dim=8, batch_size=2)
+    return OpenRouterEmbedder(config, "or-key", client=client, **kw)
+
+
+def _or_ok(body, width=16):
+    # Out-of-order items on purpose: the client must sort by "index".
+    items = [{"object": "embedding", "index": i, "embedding": [3.0, 4.0] + [0.0] * 6 + [9.0] * (width - 8)}
+             for i, _ in enumerate(body["input"])]
+    return httpx.Response(200, json={"object": "list", "data": list(reversed(items))})
+
+
+def test_openrouter_embedder_batches_truncates_and_normalises():
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        assert request.url.path.endswith("/embeddings") and request.headers["authorization"] == "Bearer or-key"
+        return _or_ok(body)
+
+    emb = or_embedder(handler)
+    docs = emb.embed_documents(["a", "b", "c"])
+    assert docs.shape == (3, 8) and [len(b["input"]) for b in seen] == [2, 1]  # batch_size=2
+    np.testing.assert_allclose(docs[0], [0.6, 0.8] + [0.0] * 6, rtol=1e-6)  # first 8 values, re-normalised
+    assert seen[0]["model"] == "nvidia/nemotron-3.5-embed-1b:free" and seen[0]["input"] == ["a", "b"]  # no prefixes
+    assert emb.info.backend == "openrouter" and emb.info.fingerprint.startswith("openrouter:")
+
+
+def test_openrouter_embedder_waits_out_rate_limits_and_caches_queries(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(429, headers={"retry-after": "7"}, json={"error": {"message": "Rate limit exceeded"}})
+        return _or_ok(json.loads(request.content))
+
+    emb = or_embedder(handler)
+    first = emb.embed_query("same question")
+    assert sleeps == [7.0]
+    assert np.array_equal(emb.embed_query("same question"), first) and calls["n"] == 2  # second call from cache
+
+
+def test_openrouter_embedder_errors(monkeypatch):
+    from evidencerag.embeddings.openrouter import OpenRouterEmbedder
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    daily = or_embedder(lambda r: httpx.Response(429, json={"error": {"message": "Rate limit exceeded: free-models-per-day"}}))
+    with pytest.raises(EmbeddingError) as exc:
+        daily.embed_documents(["a"])
+    assert exc.value.code == "embedding_quota_exhausted"
+    with pytest.raises(EmbeddingError) as exc:
+        or_embedder(lambda r: httpx.Response(401, json={"error": {"message": "No auth"}})).embed_query("q")
+    assert exc.value.code == "embedding_auth_failed"
+    with pytest.raises(EmbeddingError):  # an error reported inside a 200 response
+        or_embedder(lambda r: httpx.Response(200, json={"error": {"message": "provider down"}})).embed_query("q")
+    with pytest.raises(EmbeddingError):  # vectors smaller than the configured dimension
+        or_embedder(lambda r: httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0, 0.0]}]})).embed_query("q")
+    busy = or_embedder(lambda r: httpx.Response(503, text="busy"), query_wait_s=0.0)
+    with pytest.raises(EmbeddingError) as exc:
+        busy.embed_query("q")
+    assert exc.value.code == "embedding_rate_limited"
+    with pytest.raises(EmbeddingError) as exc:
+        OpenRouterEmbedder(EmbeddingConfig(), "")
+    assert exc.value.code == "missing_credentials"
+
+
+def test_openrouter_embedder_isolates_content_filter_rejections():
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(list(body["input"]))
+        if "flagged" in body["input"]:
+            return httpx.Response(422, json={"error": {"message": "HTTP 422: input rejected by content safety screening"}})
+        return _or_ok(body)
+
+    emb = or_embedder(handler)
+    emb._config = emb._config.model_copy(update={"batch_size": 64})
+    docs = emb.embed_documents(["a", "b", "flagged", "c"])
+    assert docs.shape == (4, 8)
+    assert not docs[2].any() and all(docs[i].any() for i in (0, 1, 3))  # only the rejected text is a zero row
+    assert seen[0] == ["a", "b", "flagged", "c"] and ["flagged"] in seen  # bisected down to the rejected text
+    with pytest.raises(EmbeddingError) as exc:
+        emb.embed_query("flagged")
+    assert exc.value.code == "embedding_content_rejected"

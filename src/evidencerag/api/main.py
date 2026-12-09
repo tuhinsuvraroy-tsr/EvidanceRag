@@ -103,6 +103,7 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
             "consistent": report.consistent,
             "checked_at": report.checked_at,
             "interrupted_marked_failed": len(report.interrupted_marked_failed),
+            "embedding_model_changed": len(report.embedding_model_changed),
             "deletions_completed": len(report.deletions_completed),
             "orphan_vectors_deleted": report.orphan_vectors_deleted,
             "documents_reindexed": len(report.documents_reindexed),
