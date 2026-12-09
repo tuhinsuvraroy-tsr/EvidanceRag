@@ -154,20 +154,25 @@ a { text-underline-offset: 3px; }
   .er-or { display: flex; align-items: center; gap: 0.8rem; margin: 1rem 0; color: var(--er-faint); font-size: 0.82rem; }
   .er-or::before, .er-or::after { content: ""; flex: 1; height: 1px; background: var(--er-line); }
 
-  /* opening animation (once per visit) */
+  /* opening animation (once per visit): soft entrance, held until the page is ready, then a cross-dissolve */
   .er-intro { position: fixed; inset: 0; z-index: 999999; background: var(--er-bg); display: flex; align-items: center;
-    justify-content: center; flex-direction: column; gap: 0.9rem; pointer-events: none;
-    animation: er-intro-out .45s var(--er-ease) 21s forwards; }  /* safety net; normally faded by INTRO_JS */
-  .er-intro.er-done { animation: er-intro-out .45s var(--er-ease) 0s forwards; }
+    justify-content: center; pointer-events: none;
+    transition: opacity .8s cubic-bezier(.4, 0, .2, 1), visibility 0s linear .8s;
+    animation: er-intro-out .6s var(--er-ease) 21s forwards; }  /* safety net; normally dissolved by INTRO_JS */
+  .er-intro.er-done { animation: none; opacity: 0; visibility: hidden; }
+  .er-intro-stage { display: flex; flex-direction: column; align-items: center; gap: 0.9rem;
+    animation: er-stage-in .7s cubic-bezier(.2, .7, .2, 1) both;
+    transition: transform .8s cubic-bezier(.4, 0, .2, 1), filter .8s cubic-bezier(.4, 0, .2, 1); }
+  .er-intro.er-done .er-intro-stage { transform: translateY(-8px) scale(1.03); filter: blur(3px); }
   .er-intro-bar { width: 96px; height: 2px; border-radius: 2px; background: var(--er-line); overflow: hidden;
-    opacity: 0; animation: er-rise .4s var(--er-ease) 1s forwards; }
+    opacity: 0; animation: er-rise .5s var(--er-ease) 1.1s forwards; }
   .er-intro-bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px;
-    background: var(--er-accent); animation: er-slide 1.1s ease-in-out 1s infinite; }
-  .er-intro .er-doc { stroke-dasharray: 220; stroke-dashoffset: 220; animation: er-draw .75s var(--er-ease) .05s forwards; }
-  .er-intro .er-line { stroke-dasharray: 40; stroke-dashoffset: 40; animation: er-draw .35s var(--er-ease) .45s forwards; }
-  .er-intro .er-tick { stroke-dasharray: 40; stroke-dashoffset: 40; animation: er-draw .35s var(--er-ease) .75s forwards; }
+    background: var(--er-accent); animation: er-slide 1.2s ease-in-out 1.1s infinite; }
+  .er-intro .er-doc { stroke-dasharray: 220; stroke-dashoffset: 220; animation: er-draw .9s var(--er-ease) .15s forwards; }
+  .er-intro .er-line { stroke-dasharray: 40; stroke-dashoffset: 40; animation: er-draw .4s var(--er-ease) .6s forwards; }
+  .er-intro .er-tick { stroke-dasharray: 40; stroke-dashoffset: 40; animation: er-draw .4s var(--er-ease) .9s forwards; }
   .er-intro-name { font-size: 1.4rem; font-weight: 650; letter-spacing: -0.02em; color: var(--er-ink); opacity: 0;
-    animation: er-rise .45s var(--er-ease) .7s forwards; }
+    animation: er-rise .6s var(--er-ease) .8s forwards; }
   .er-intro-name span { color: var(--er-accent); }
 
   @media (prefers-reduced-motion: reduce) { .er-intro { display: none; } }
@@ -178,6 +183,9 @@ a { text-underline-offset: 3px; }
 @keyframes er-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes er-intro-out { to { opacity: 0; visibility: hidden; } }
 @keyframes er-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@keyframes er-stage-in { from { opacity: 0; transform: scale(.96); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+/* While the intro is up, the page is laid out but invisible, so it can rise in smoothly instead of popping. */
+html.er-intro-active [data-testid="stMain"], html.er-intro-active [data-testid="stSidebar"] { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0s !important;
     animation-iteration-count: 1 !important; transition: none !important; }
@@ -232,47 +240,89 @@ def opening_animation() -> None:
         return
     st.session_state.intro_shown = True
     st.markdown(
-        f'<div class="er-intro" aria-hidden="true">{brand_mark(76)}'
-        '<div class="er-intro-name">Evidence<span>RAG</span></div><div class="er-intro-bar"></div></div>',
+        f'<div class="er-intro" aria-hidden="true"><div class="er-intro-stage">{brand_mark(76)}'
+        '<div class="er-intro-name">Evidence<span>RAG</span></div><div class="er-intro-bar"></div></div></div>',
         unsafe_allow_html=True,
     )
     _intro_watcher(key="intro-watcher")
 
 
-# Keeps the opening animation up until the first page has really finished loading, then fades it out:
-#   * Streamlit has finished running the page script (``data-test-script-state`` on the app root is not "running"),
-#     so every API call the page makes (documents, chats, models…) is done;
-#   * nothing on the page has changed for 350 ms (late widgets and components have rendered);
-#   * web fonts are loaded (no text reflow after the fade);
-#   * the logo has had 1.3 s to draw. A 20 s cap (and a CSS fallback) never leaves a visitor stuck.
+# Smooth loading and navigation (runs once per page load; everything is skipped under reduced motion):
+#   * Opening: the page is laid out invisibly behind the intro. When it is ready — Streamlit has finished running the
+#     page (``data-test-script-state``), nothing has changed for 350 ms, fonts are loaded and the logo has had 1.4 s —
+#     the intro dissolves (0.8 s) while the page fades and rises into place. A 20 s cap never leaves anyone stuck.
+#   * Navigation: when the URL path changes, the old page fades out quickly; once the new page has finished loading
+#     it fades in, instead of swapping abruptly.
 INTRO_JS = """
 export default function () {
-  if (window.__erIntroWatch) return;
-  window.__erIntroWatch = true;
-  const started = performance.now();
-  const MIN_MS = 1300, QUIET_MS = 350, MAX_MS = 20000;
-  let lastChange = performance.now();
-  const observer = new MutationObserver(() => { lastChange = performance.now(); });
-  observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  const rootEl = document.documentElement;
+  if (rootEl.dataset.erMotion) return;  // one controller per page load, however often the component mounts
+  rootEl.dataset.erMotion = '1';
+  // Match the intro to the active theme immediately (no white flash in dark mode before theme_toggle paints).
+  const appEl = document.querySelector('[data-testid="stApp"]');
+  const rgb = appEl ? getComputedStyle(appEl).backgroundColor.match(/\\d+/g) : null;
+  if (rgb) {
+    const [r, g, b] = rgb.map(Number);
+    rootEl.dataset.erTheme = 0.299 * r + 0.587 * g + 0.114 * b < 128 ? 'dark' : 'light';
+  }
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ease = 'cubic-bezier(.2, .7, .2, 1)';
+  const root = document.documentElement;
+  const regions = () => ['[data-testid="stMain"]', '[data-testid="stSidebar"]']
+    .map((s) => document.querySelector(s)).filter(Boolean);
   const scriptRunning = () => {
     const app = document.querySelector('[data-testid="stApp"]');
     const state = app ? app.getAttribute('data-test-script-state') : 'running';
     return state === 'running' || state === 'initial' || state === 'rerunRequested';
   };
-  const finish = (intro) => {
+  const rise = (el, delay) => el.animate(
+    [{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 800, delay, easing: ease, fill: 'backwards' });
+
+  // ---- opening
+  if (!reduce) root.classList.add('er-intro-active');
+  const started = performance.now();
+  const MIN_MS = 1400, QUIET_MS = 350, MAX_MS = 20000;
+  let lastChange = performance.now();
+  const observer = new MutationObserver(() => { lastChange = performance.now(); });
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  const reveal = (intro) => {
     observer.disconnect();
     const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
-    Promise.race([fonts, new Promise((r) => setTimeout(r, 1500))]).then(() => intro.classList.add('er-done'));
+    Promise.race([fonts, new Promise((r) => setTimeout(r, 1500))]).then(() => {
+      intro.classList.add('er-done');
+      root.classList.remove('er-intro-active');
+      if (!reduce) regions().forEach((el, i) => rise(el, 150 + i * 60));
+    });
   };
   const check = () => {
     const intro = document.querySelector('.er-intro');
-    if (!intro) { observer.disconnect(); return; }
+    if (!intro) { observer.disconnect(); root.classList.remove('er-intro-active'); return; }
     const now = performance.now();
     const ready = now - started > MIN_MS && !scriptRunning() && now - lastChange > QUIET_MS;
-    if (ready || now - started > MAX_MS) { finish(intro); return; }
-    setTimeout(check, 100);
+    if (ready || now - started > MAX_MS) { reveal(intro); return; }
+    setTimeout(check, 80);
   };
-  setTimeout(check, 100);
+  setTimeout(check, 80);
+
+  // ---- page-to-page navigation
+  if (reduce) return;
+  let path = location.pathname, pending = null, fadeOut = null;
+  setInterval(() => {
+    const main = document.querySelector('[data-testid="stMain"]');
+    if (!main) return;
+    if (location.pathname !== path) {
+      path = location.pathname;
+      pending = performance.now();
+      fadeOut = main.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
+    }
+    if (pending !== null && (!scriptRunning() || performance.now() - pending > 4000)) {
+      pending = null;
+      if (fadeOut) { fadeOut.cancel(); fadeOut = null; }
+      main.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+                   { duration: 420, easing: ease, fill: 'backwards' });
+    }
+  }, 60);
 }
 """
 
