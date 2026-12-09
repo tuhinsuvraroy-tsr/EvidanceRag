@@ -232,13 +232,29 @@ def opening_animation() -> None:
     )
 
 
+PROVIDER_LABELS = {"gemini": "Google", "groq": "Groq", "openrouter": "OpenRouter"}
+_WORD_LABELS = {"gpt": "GPT", "oss": "OSS", "it": "", "qwen": "Qwen", "gemma": "Gemma", "gemini": "Gemini",
+                "flash": "Flash", "lite": "Lite", "pro": "Pro", "llama": "Llama", "mistral": "Mistral"}
+
+
 def model_label(model_id: str | None) -> str:
-    """'gemini-3.5-flash-lite' → 'Gemini 3.5 Flash Lite'."""
+    """'openai/gpt-oss-120b' → 'GPT-OSS 120B'; 'gemini-3.5-flash-lite' → 'Gemini 3.5 Flash Lite'."""
     if not model_id:
         return "—"
     if model_id.startswith("mock"):
         return "Offline test model"
-    return " ".join(part.capitalize() if not part[:1].isdigit() else part for part in model_id.split("-"))
+    name = model_id.split("/")[-1].removesuffix(":free")
+    if name.startswith("gpt-oss-"):
+        return "GPT-OSS " + name.removeprefix("gpt-oss-").upper()
+    words = []
+    for part in name.split("-"):
+        label = _WORD_LABELS.get(part.lower())
+        if label is None:
+            label = part.upper() if part[:-1].isdigit() and part[-1:].lower() == "b" else (
+                part if part[:1].isdigit() else part.capitalize())
+        if label:
+            words.append(label)
+    return " ".join(words)
 
 
 def provenance(result: dict) -> str:
@@ -248,6 +264,8 @@ def provenance(result: dict) -> str:
     items = []
     if gen.get("model"):
         model = model_label(gen["model"])
+        if gen.get("provider") in PROVIDER_LABELS:
+            model += f" · {PROVIDER_LABELS[gen['provider']]}"
         version = gen.get("model_version")
         title = f' title="served as {esc(version)}"' if version and version != gen["model"] else ""
         items.append(f'<span class="er-prov-item"{title}><span class="er-prov-k">Answered by</span>{esc(model)}</span>')
@@ -265,7 +283,8 @@ def provenance(result: dict) -> str:
     if retrieval.get("mode_reason"):
         notes.append(esc(retrieval["mode_reason"]))
     if gen.get("fallback_used") and gen.get("primary_model"):
-        notes.append(f"{esc(model_label(gen['primary_model']))} was at its usage limit, so the backup model answered.")
+        notes.append(f"{esc(model_label(gen['primary_model']))} was busy or out of free quota, so the next model "
+                     "in line answered.")
     note = f'<p class="er-prov-note">{" ".join(notes)}</p>' if notes else ""
     return f'<div class="er-prov">{"".join(items)}</div>{note}'
 

@@ -123,7 +123,7 @@ if not collections:
     st.info("No documents yet. Upload PDFs on the **Documents** page to start asking questions.")
     st.page_link("views/documents.py", label="Go to Documents", icon=":material/arrow_forward:")
 else:
-    scope_col, docs_col, depth_col = st.columns([1.1, 2.2, 1.25], vertical_alignment="bottom")
+    scope_col, docs_col, model_col, depth_col = st.columns([1, 1.6, 1.35, 1.45], vertical_alignment="bottom")
     with scope_col:
         names = sorted(collections)
         collection = st.selectbox("Collection", names, index=names.index("default") if "default" in names else 0,
@@ -140,6 +140,23 @@ else:
                  "Medium: most questions. High: broad questions or comparisons across several papers.",
         ) or "Medium"
     top_k = ui.DEPTH_PASSAGES[depth]
+    with model_col:
+        try:
+            available_models = api.models()
+        except api.ApiError:
+            available_models = []
+        choices = {"auto": "Automatic"}
+        for m in available_models:
+            label = ui.model_label(m["model"]) + f" · {ui.PROVIDER_LABELS.get(m['provider'], m['provider'])}"
+            if not m["available"]:
+                label += " (limit reached)"
+            choices[m["id"]] = label
+        picked = st.selectbox(
+            "Answer model", list(choices), format_func=choices.get, key="answer_model",
+            help="Automatic uses the first model that is free right now. If you pick one, it is tried first; when "
+                 "it is busy or reaches its free limit, the next model answers automatically.",
+        )
+    chosen_model = None if picked == "auto" else picked
     mode = "auto"  # the retrieval method is chosen per question (see the answer's "Retrieval" line)
 
     with st.form("ask", clear_on_submit=False, border=False):
@@ -156,7 +173,8 @@ if submitted:
     else:
         with st.spinner("Retrieving evidence and drafting an answer…"):
             try:
-                result = api.ask(question.strip(), collection, chosen or None, top_k, mode, conversation_id=conv_id)
+                result = api.ask(question.strip(), collection, chosen or None, top_k, mode, conversation_id=conv_id,
+                                 model=chosen_model)
                 st.session_state.conv_id = result["conversation_id"]
                 st.session_state.current = result
                 st.rerun()  # refresh the chat list and this chat's questions

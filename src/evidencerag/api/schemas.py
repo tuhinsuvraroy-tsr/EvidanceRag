@@ -16,6 +16,8 @@ class QueryRequest(BaseModel):
     mode: RetrievalChoice | None = None  # "auto" lets the router pick per question
     # /api/ask only: add the question to this chat; omit to start a new chat.
     conversation_id: str | None = Field(None, pattern=r"^[0-9a-f]{16}$")
+    # /api/ask only: "provider:model" to try first (see /api/models); omit for automatic choice.
+    model: str | None = Field(None, max_length=120)
 
 
 class AskResponse(AnswerResult):

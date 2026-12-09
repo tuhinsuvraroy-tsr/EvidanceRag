@@ -48,3 +48,29 @@ GEMINI_RESPONSE_SCHEMA: dict = {
     "required": ["status", "sentences"],
     "propertyOrdering": ["status", "sentences", "missing_information", "clarification_question"],
 }
+
+
+# Standard JSON Schema for OpenAI-compatible APIs (OpenRouter, Groq) with ``response_format: json_schema``.
+# Strict mode needs every property listed in "required" and no extra properties; optional fields are nullable.
+JSON_RESPONSE_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": ["answered", "partial", "insufficient_evidence", "ambiguous"]},
+        "sentences": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "citations": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["text", "citations"],
+                "additionalProperties": False,
+            },
+        },
+        "missing_information": {"type": ["string", "null"]},
+        "clarification_question": {"type": ["string", "null"]},
+    },
+    "required": ["status", "sentences", "missing_information", "clarification_question"],
+    "additionalProperties": False,
+}

@@ -19,6 +19,8 @@ services:
         sync: false
       - key: EVIDENCERAG_OPENROUTER_API_KEY   # embeddings (free NVIDIA Nemotron model via OpenRouter)
         sync: false
+      - key: EVIDENCERAG_GROQ_API_KEY         # first free answer models in the chain (optional; free key)
+        sync: false
       - key: EVIDENCERAG_DATABASE_URL     # Neon *pooled* connection string, without quotes
         sync: false
       - key: EVIDENCERAG_SOURCE_URL       # this repository's URL (AGPL-3.0 §13)

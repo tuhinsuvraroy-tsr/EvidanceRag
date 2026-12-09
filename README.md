@@ -91,7 +91,7 @@ or closed (`EVIDENCERAG_ALLOW_SIGNUP=false`).
 | Metadata | Neon serverless Postgres (psycopg 3) | Transactions, cascade deletes, stores embeddings so the index is rebuildable without re-embedding; scales to zero and wakes on the next query |
 | Lexical retrieval | Own BM25 + reciprocal rank fusion | Exact identifiers (dataset names, "BLEU-4", numbers) |
 | Retrieval routing | Rule-based router (`retrieval/router.py`) | Picks semantic, hybrid or keyword search per question (exact terms, quotes, numbers → keywords count); free and explainable, no extra LLM call |
-| Generation | Gemini `gemini-3.5-flash` (fallback `flash-lite`), JSON schema output | Structured answers with per-sentence citations; the model version that answered is recorded |
+| Generation | Free models in a fallback chain: Groq GPT-OSS 120B → Qwen 3.8 27B → GPT-OSS 20B → Gemini 3.5 Flash → Flash-Lite → OpenRouter Gemma 4 (free); strict JSON Schema output | No single free quota or "high demand" outage stops answers; a model that hits its daily cap rests for 5 min; the model that answered is shown on every answer |
 | API / UI | FastAPI + Streamlit | Thin HTTP layer over services; UI talks only to the API |
 | Evaluation | Own metrics (NumPy) + bootstrap | Span-based relevance, graded nDCG, paired comparisons |
 | Tests | pytest, httpx MockTransport | Offline fakes for every external service + a live end-to-end test |

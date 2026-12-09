@@ -349,6 +349,11 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
 
     # ------------------------------------------------------------------ retrieval / QA
 
+    @app.get("/api/models")
+    def answer_models(user: User = Depends(current_user)) -> list[dict]:
+        """Answer models in fallback order, and which are resting after hitting a limit."""
+        return svc().qa.models_status()
+
     @app.post("/api/retrieve")
     def retrieve(body: QueryRequest, user: User = Depends(current_user)) -> RetrievalResult:
         ask_limiter.check(f"user:{user.user_id}")
@@ -363,7 +368,7 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
         if body.conversation_id is not None:
             s.accounts.require_conversation(user, body.conversation_id)  # fail before spending an LLM call
         result = s.qa.answer(body.question, collection=body.collection, doc_ids=body.doc_ids,
-                             top_k=body.top_k, mode=body.mode, owner_id=user.user_id)
+                             top_k=body.top_k, mode=body.mode, owner_id=user.user_id, model=body.model)
         message = s.accounts.record_answer(user, body.conversation_id, result.question, result.model_dump(mode="json"))
         return AskResponse(**result.model_dump(), conversation_id=message.conv_id, message_id=message.message_id)
 

@@ -42,9 +42,34 @@ def _secret(value) -> str:
     return value.get_secret_value() if value is not None else ""
 
 
+def _one_llm(settings: Settings, provider: str, model: str, *, fallbacks: list[str] | None = None) -> LLMProvider:
+    if provider == "gemini":
+        from evidencerag.generation.providers.gemini import GeminiProvider
+
+        return GeminiProvider(
+            _secret(settings.llm_api_key), model, temperature=settings.llm_temperature, seed=settings.llm_seed,
+            max_output_tokens=settings.llm_max_output_tokens, thinking_level=settings.llm_thinking_level,
+            timeout_s=settings.llm_timeout_s, max_total_wait_s=settings.llm_max_retry_wait_s,
+            fallback_models=fallbacks or [],
+        )
+    from evidencerag.generation.providers.openai_compat import OpenAICompatibleProvider
+
+    return OpenAICompatibleProvider(
+        provider, _secret(settings.provider_key(provider)), model, temperature=settings.llm_temperature,
+        seed=settings.llm_seed, max_output_tokens=settings.llm_max_output_tokens, timeout_s=settings.llm_timeout_s,
+        max_total_wait_s=settings.llm_max_retry_wait_s, app_url=settings.source_url,
+    )
+
+
 def create_llm(settings: Settings) -> LLMProvider:
     if settings.llm_provider == "mock":
         return MockProvider()
+    if settings.llm_provider == "chain":
+        from evidencerag.generation.providers.chain import FallbackChain
+
+        return FallbackChain([_one_llm(settings, provider, model) for provider, model in settings.usable_chain()])
+    if settings.llm_provider in ("groq", "openrouter"):
+        return _one_llm(settings, settings.llm_provider, settings.llm_model)
     from evidencerag.generation.providers.gemini import GeminiProvider
 
     return GeminiProvider(

@@ -157,10 +157,15 @@ def page_image(doc_id: str, page: int) -> bytes:
     return _request("GET", f"/api/documents/{doc_id}/pages/{page}/image", params={"zoom": 1.6}).content
 
 
+def models() -> list[dict]:
+    """Answer models in fallback order, with whether each is resting after hitting a limit."""
+    return _request("GET", "/api/models").json()
+
+
 def ask(question: str, collection: str, doc_ids: list[str] | None, top_k: int, mode: str,
-        conversation_id: str | None = None) -> dict:
+        conversation_id: str | None = None, model: str | None = None) -> dict:
     body = {"question": question, "collection": collection, "doc_ids": doc_ids, "top_k": top_k, "mode": mode,
-            "conversation_id": conversation_id}
+            "conversation_id": conversation_id, "model": model}
     return _request("POST", "/api/ask", json=body).json()
 
 

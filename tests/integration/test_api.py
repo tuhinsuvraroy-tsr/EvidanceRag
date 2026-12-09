@@ -127,3 +127,11 @@ def test_missing_setting_keeps_the_site_up_with_a_clear_503():
         response = c.post("/api/auth/login", json={"login": "a", "password": "b"})
         assert response.status_code == 503 and response.json()["error"]["code"] == "service_unavailable"
         assert "EVIDENCERAG_OPENROUTER_API_KEY" in response.json()["error"]["message"]
+
+
+def test_answer_model_choice_is_optional_and_validated(client):
+    models = client.get("/api/models").json()
+    assert models and {"id", "provider", "model", "available"} <= set(models[0])
+    assert client.post("/api/ask", json={"question": "anything?", "model": models[0]["id"]}).status_code == 200
+    bad = client.post("/api/ask", json={"question": "anything?", "model": "groq:not-a-model"})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "unknown_model"

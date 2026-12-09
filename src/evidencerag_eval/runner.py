@@ -59,7 +59,7 @@ class RetrievalSpec(BaseModel):
 
 class GenerationSpec(BaseModel):
     enabled: bool = False
-    provider: Literal["gemini", "mock"] = "gemini"
+    provider: Literal["gemini", "groq", "openrouter", "mock"] = "gemini"
     model: str = "gemini-3.5-flash"
     top_k: int = 6
     min_evidence_score: float | None = None

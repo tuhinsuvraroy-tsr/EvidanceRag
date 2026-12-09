@@ -18,7 +18,7 @@ RetrievalMode = Literal["dense", "bm25", "hybrid"]
 # "auto": pick one of the above per question (retrieval/router.py).
 RetrievalChoice = Literal["auto", "dense", "bm25", "hybrid"]
 EmbeddingBackend = Literal["openrouter", "gemini", "hashing"]
-LLMProviderName = Literal["gemini", "mock"]
+LLMProviderName = Literal["chain", "gemini", "groq", "openrouter", "mock"]
 VectorBackend = Literal["pinecone", "memory"]
 MetadataBackend = Literal["postgres", "memory"]
 
@@ -91,8 +91,20 @@ class Settings(BaseSettings):
     rrf_k: int = Field(60, ge=1)
 
     # --- Generation
-    llm_provider: LLMProviderName = "gemini"
+    # "chain": try the models in ``llm_chain`` in order (free tiers; see generation/providers/chain.py).
+    # "gemini" / "groq" / "openrouter": one provider with ``llm_model`` (used to pin a model in experiments).
+    llm_provider: LLMProviderName = "chain"
     llm_api_key: SecretStr | None = None  # Google Gemini API key
+    groq_api_key: SecretStr | None = None
+    # "provider:model" entries; entries whose provider has no key are skipped. Env format: JSON list.
+    llm_chain: list[str] = Field(default_factory=lambda: [
+        "groq:openai/gpt-oss-120b",
+        "groq:qwen/qwen3.8-27b",
+        "groq:openai/gpt-oss-20b",
+        "gemini:gemini-3.5-flash",
+        "gemini:gemini-3.5-flash-lite",
+        "openrouter:google/gemma-4-31b-it:free",
+    ])
     llm_model: str = "gemini-3.5-flash"
     # Used only when the primary model is rate-limited / out of daily quota. Env format: JSON list.
     llm_fallback_models: list[str] = Field(default_factory=lambda: ["gemini-3.5-flash-lite"])
@@ -171,9 +183,27 @@ class Settings(BaseSettings):
             missing.append("EVIDENCERAG_PINECONE_API_KEY")
         if self.embedding_backend == "openrouter" and self.openrouter_api_key is None:
             missing.append("EVIDENCERAG_OPENROUTER_API_KEY")
+        if self.llm_provider == "chain" and not self.usable_chain():
+            missing.append("EVIDENCERAG_GROQ_API_KEY or EVIDENCERAG_LLM_API_KEY (no answer model has a key)")
+        if self.llm_provider == "groq" and self.groq_api_key is None:
+            missing.append("EVIDENCERAG_GROQ_API_KEY")
+        if self.llm_provider == "openrouter" and self.openrouter_api_key is None:
+            missing.append("EVIDENCERAG_OPENROUTER_API_KEY")
         if (self.embedding_backend == "gemini" or self.llm_provider == "gemini") and self.llm_api_key is None:
             missing.append("EVIDENCERAG_LLM_API_KEY")
         return missing
+
+    def provider_key(self, provider: str) -> SecretStr | None:
+        return {"gemini": self.llm_api_key, "groq": self.groq_api_key, "openrouter": self.openrouter_api_key}.get(provider)
+
+    def usable_chain(self) -> list[tuple[str, str]]:
+        """(provider, model) pairs from ``llm_chain`` that have a key, in order."""
+        pairs = []
+        for entry in self.llm_chain:
+            provider, _, model = entry.partition(":")
+            if model and self.provider_key(provider) is not None:
+                pairs.append((provider, model))
+        return pairs
 
     def external_data_flows(self) -> list[str]:
         """Human-readable list of what leaves the server (shown on the System & privacy page)."""
@@ -183,8 +213,12 @@ class Settings(BaseSettings):
         if self.embedding_backend == "openrouter":
             flows.append(f"Chunk text and questions → OpenRouter ({self.embedding_model}); NVIDIA's free endpoint "
                          "may log and use inputs under its trial terms")
-        if self.llm_provider == "gemini":
-            flows.append("Questions and retrieved passages → Google Gemini generation API")
+        answer_providers = ({p for p, _ in self.usable_chain()} if self.llm_provider == "chain"
+                            else {self.llm_provider} - {"mock"})
+        names = {"gemini": "Google Gemini", "groq": "Groq", "openrouter": "OpenRouter"}
+        if answer_providers:
+            flows.append("Questions and retrieved passages → answer models: "
+                         + ", ".join(names[p] for p in sorted(answer_providers)))
         if self.vector_backend == "pinecone":
             flows.append("Embedding vectors and chunk location metadata (no text) → Pinecone")
         if self.metadata_backend == "postgres":

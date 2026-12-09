@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from evidencerag.citations.validator import CitationReport, validate_answer
 from evidencerag.config import RetrievalChoice, Settings
 from evidencerag.errors import ProviderError
+from evidencerag.errors import ValidationError as InputError
 from evidencerag.generation.answer_schema import GEMINI_RESPONSE_SCHEMA, LLMAnswer
 from evidencerag.generation.prompting import SYSTEM_PROMPT, build_context, build_user_prompt
 from evidencerag.generation.providers.base import LLMProvider, LLMResponse, LLMUsage
@@ -99,7 +100,12 @@ class QAService:
         mode: RetrievalChoice | None = None,
         min_evidence_score: float | None = None,
         owner_id: str | None = None,
+        model: str | None = None,
     ) -> AnswerResult:
+        """``model`` ("provider:model") asks the answer chain to try that model first; it still falls back to the
+        others when the chosen one is busy or out of quota."""
+        if model is not None and model not in self.model_ids():
+            raise InputError("That answer model is not available here.", code="unknown_model")
         started = time.perf_counter()
         retrieval = self._retriever.retrieve(question, collection=collection, doc_ids=doc_ids, top_k=top_k, mode=mode,
                                              owner_id=owner_id)
@@ -137,9 +143,21 @@ class QAService:
                 message=(f"The closest passage has similarity {retrieval.max_dense_score:.3f}, below the configured "
                          f"threshold {threshold:.3f}, so no answer was generated."),
             )
-        return self._generate(retrieval, finish, latency)
+        return self._generate(retrieval, finish, latency, model)
 
-    def _generate(self, retrieval: RetrievalResult, finish, latency: dict[str, float]) -> AnswerResult:
+    def model_ids(self) -> list[str]:
+        members = getattr(self._llm, "members", None)
+        return list(members) if members is not None else [f"{self._llm.name}:{self._llm.model}"]
+
+    def models_status(self) -> list[dict]:
+        status = getattr(self._llm, "status", None)
+        if status is not None:
+            return status()
+        return [{"id": f"{self._llm.name}:{self._llm.model}", "provider": self._llm.name, "model": self._llm.model,
+                 "available": True, "rests_for_s": 0}]
+
+    def _generate(self, retrieval: RetrievalResult, finish, latency: dict[str, float],
+                  prefer: str | None = None) -> AnswerResult:
         context, labels = build_context(retrieval.chunks, self._settings.context_token_budget)
         user_prompt = build_user_prompt(retrieval.query, context)
         label_of = {chunk.chunk_id: label for label, chunk in labels.items()}
@@ -157,7 +175,9 @@ class QAService:
         try:
             prompt = user_prompt
             for attempts in (1, 2):
-                response = self._llm.generate(system=SYSTEM_PROMPT, user=prompt, response_schema=GEMINI_RESPONSE_SCHEMA)
+                extra = {"prefer": prefer} if prefer is not None and hasattr(self._llm, "members") else {}
+                response = self._llm.generate(system=SYSTEM_PROMPT, user=prompt, response_schema=GEMINI_RESPONSE_SCHEMA,
+                                              **extra)
                 try:
                     answer = parse_llm_answer(response.text)
                     break
@@ -172,7 +192,8 @@ class QAService:
         generation = GenerationInfo(
             provider=response.provider, model=response.model, model_version=response.model_version,
             finish_reason=response.finish_reason, usage=response.usage, attempts=attempts,
-            primary_model=self._llm.model, fallback_used=response.model != self._llm.model,
+            primary_model=(prefer.partition(":")[2] if prefer else self._llm.model),
+            fallback_used=response.model != (prefer.partition(":")[2] if prefer else self._llm.model),
         )
         if answer is None:
             return finish(status="error", status_reason="invalid_model_output", generation=generation,
