@@ -7,22 +7,20 @@ import streamlit as st
 import ui
 from google_button import google_sign_in_button
 
-panel, middle = st.columns([1, 1.05], gap="large")
+panel, _, middle = st.columns([1, 0.15, 1])
 with panel:
     st.markdown(
         f'<div class="er-auth-panel" data-enter="1">{ui.brand_mark(36)}'
-        '<p class="er-eyebrow" style="margin-top:1.2rem">Your research library</p>'
         '<p class="er-auth-title">Every answer comes with the page it was taken from.</p>'
         '<p class="er-meta">One account keeps your PDFs and your past questions together, visible only to you.</p>'
         '<ul class="er-auth-list">'
-        "<li><b>01</b><span>Upload text-based PDFs, up to 10 at a time.</span></li>"
-        "<li><b>02</b><span>Ask across all of them, or pick a few.</span></li>"
-        "<li><b>03</b><span>Open the cited page to check any sentence.</span></li>"
+        "<li><b>1</b><span>Upload text-based PDFs, up to 10 at a time.</span></li>"
+        "<li><b>2</b><span>Ask across all of them, or pick a few.</span></li>"
+        "<li><b>3</b><span>Open the cited page to check any sentence.</span></li>"
         "</ul></div>",
         unsafe_allow_html=True,
     )
 with middle:
-    st.markdown('<div data-enter="2"><p class="er-eyebrow">Account</p></div>', unsafe_allow_html=True)
     st.title("Welcome back" if st.session_state.get("auth_mode") != "Create account" else "Create your account")
     creating = st.session_state.get("auth_mode") == "Create account"
     st.markdown('<p class="er-subtitle">'

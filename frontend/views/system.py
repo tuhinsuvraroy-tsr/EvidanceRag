@@ -7,7 +7,7 @@ import streamlit as st
 import ui
 
 ui.header("System and privacy", "What this deployment runs, where your data goes, and whether the stores are consistent. "
-          "Counts below are for your account only.", eyebrow="System")
+          "Counts below are for your account only.")
 
 try:
     info = api.system()
@@ -25,7 +25,7 @@ c4.metric("Collections", counts["collections"])
 st.markdown("#### Where your data goes")
 for flow in info["config"]["external_data_flows"]:
     st.markdown(f"- {ui.esc(flow)}")
-st.markdown("- Your browser loads the interface fonts (Geist) from Google Fonts")
+st.markdown("- Your browser loads the interface fonts (Inter, JetBrains Mono) from Google Fonts")
 if info["config"]["accounts"].get("google_sign_in"):
     st.markdown("- With Continue with Google: your browser talks to Google directly; this app keeps only your "
                 "e-mail address and Google account id")

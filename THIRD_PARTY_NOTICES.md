@@ -76,5 +76,5 @@ project is AGPL: Artifex requires server-deployed applications that use it to pu
 
 ## Fonts
 
-The UI uses the Geist and Geist Mono typefaces (SIL Open Font License 1.1), loaded by the visitor's browser from
+The UI uses the Inter and JetBrains Mono typefaces (SIL Open Font License 1.1), loaded by the visitor's browser from
 Google Fonts; they are not distributed with this repository.

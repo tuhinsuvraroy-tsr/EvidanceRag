@@ -7,7 +7,7 @@ import streamlit as st
 import ui
 
 ui.header("Ask your documents", "Answers come only from passages found in your documents, and every sentence names "
-          "its source. Chats are saved to your account.", eyebrow="Ask")
+          "its source. Chats are saved to your account.")
 
 
 @st.dialog("Source page", width="large")

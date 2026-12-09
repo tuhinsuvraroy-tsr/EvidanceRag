@@ -10,7 +10,7 @@ import streamlit as st
 import ui
 
 ui.header("Your documents", "Upload text-based PDFs. Each file is checked, read page by page and indexed for "
-          "questions. Open any of them to read the original.", eyebrow="Library")
+          "questions. Open any of them to read the original.")
 
 COLLECTION_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 

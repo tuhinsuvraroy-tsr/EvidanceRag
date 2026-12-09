@@ -15,7 +15,10 @@ export default function (component) {
   const target = parentElement.querySelector('.er-gsi');
   if (!target || !data || !data.client_id) return;
 
+  const themeNow = () => (document.documentElement.dataset.erTheme === 'dark' ? 'filled_black' : 'outline');
+  let rendered = null;
   const render = () => {
+    rendered = themeNow();
     google.accounts.id.initialize({
       client_id: data.client_id,
       callback: (response) => setTriggerValue('credential', response.credential),
@@ -26,11 +29,18 @@ export default function (component) {
     });
     target.replaceChildren();
     google.accounts.id.renderButton(target, {
-      type: 'standard', theme: 'filled_black', size: 'large', shape: 'rectangular',
+      type: 'standard', theme: rendered, size: 'large', shape: 'rectangular',
       text: data.text || 'continue_with', logo_alignment: 'left',
       width: Math.max(220, Math.min(400, Math.floor(target.getBoundingClientRect().width || 360))),
     });
   };
+
+  // Follow the light/dark switch: outlined button on white, filled on dark.
+  if (target.__erThemeWatch) clearInterval(target.__erThemeWatch);
+  target.__erThemeWatch = setInterval(() => {
+    if (!document.body.contains(target)) return clearInterval(target.__erThemeWatch);
+    if (rendered && rendered !== themeNow() && window.google && google.accounts) render();
+  }, 800);
 
   if (window.google && window.google.accounts && window.google.accounts.id) {
     render();

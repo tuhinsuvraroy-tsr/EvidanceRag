@@ -8,7 +8,7 @@ import streamlit as st
 import ui
 
 ui.header("Evaluation", "Experiment runs from the evaluation framework. Every number shows its 95% bootstrap "
-          "interval.", eyebrow="Measurement")
+          "interval.")
 
 try:
     runs = api.evaluation_runs()

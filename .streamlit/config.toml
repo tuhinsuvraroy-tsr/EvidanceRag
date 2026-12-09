@@ -1,25 +1,42 @@
-# Palette "Candy on black" + Geist / Geist Mono (see frontend/ui.py for the full design system).
+# Light by default (frontend/theme_toggle.py pins "Light" on a first visit); dark is one click away.
+# Both palettes pass WCAG AA (4.5:1) for every text colour; see frontend/ui.py for the matching tokens.
 [theme]
-base = "dark"
-primaryColor = "#93f1f7"
-backgroundColor = "#000000"
-secondaryBackgroundColor = "#0d0d0d"
-textColor = "#f4f4f2"
-linkColor = "#93f1f7"
-borderColor = "#1e1e1e"
-showWidgetBorder = true
-baseRadius = "10px"
+base = "light"
+font = "Inter, system-ui, -apple-system, 'Segoe UI', sans-serif"
+headingFont = "Inter, system-ui, -apple-system, 'Segoe UI', sans-serif"
+codeFont = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
+headingFontWeights = 600
+baseFontSize = 16
+baseRadius = "8px"
 buttonRadius = "8px"
-font = "Geist, system-ui, -apple-system, 'Segoe UI', sans-serif"
-headingFont = "Geist, system-ui, -apple-system, 'Segoe UI', sans-serif"
-codeFont = "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
-headingFontWeights = 500
+showWidgetBorder = true
 showSidebarBorder = true
 
-[theme.sidebar]
-backgroundColor = "#060606"
-secondaryBackgroundColor = "#101010"
-borderColor = "#1a1a1a"
+[theme.light]
+primaryColor = "#0f6b63"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f6f5f3"
+textColor = "#1c1917"
+linkColor = "#0f6b63"
+borderColor = "#e7e5e4"
+
+[theme.light.sidebar]
+backgroundColor = "#fafaf9"
+secondaryBackgroundColor = "#f1f0ee"
+borderColor = "#e7e5e4"
+
+[theme.dark]
+primaryColor = "#7fc8bd"
+backgroundColor = "#131312"
+secondaryBackgroundColor = "#1f1f1d"
+textColor = "#e9e7e4"
+linkColor = "#7fc8bd"
+borderColor = "#2c2c2a"
+
+[theme.dark.sidebar]
+backgroundColor = "#171716"
+secondaryBackgroundColor = "#232321"
+borderColor = "#2c2c2a"
 
 [server]
 maxUploadSize = 20  # keep equal to EVIDENCERAG_MAX_UPLOAD_MB
@@ -30,5 +47,6 @@ enableCORS = true
 gatherUsageStats = false
 
 [client]
-toolbarMode = "minimal"
+# "viewer" keeps Streamlit's menu, which holds the System / Light / Dark theme selector the toggle drives.
+toolbarMode = "viewer"
 showErrorDetails = false

@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import api_client as api  # noqa: E402
 import ui  # noqa: E402
+from theme_toggle import theme_toggle  # noqa: E402
 
 st.set_page_config(page_title="EvidenceRAG", page_icon=":material/fact_check:", layout="wide",
                    initial_sidebar_state="auto")
@@ -27,6 +28,8 @@ ui.opening_animation()
 
 SOURCE_URL = os.environ.get("EVIDENCERAG_SOURCE_URL")
 # AGPL-3.0 §13: users interacting with the app over a network must be offered its source code.
+# Every page's URL path (guests and signed-in users see different pages; the theme must hold on all of them).
+ALL_PAGE_PATHS = ["/", "/ask", "/documents", "/evaluation", "/system", "/account"]
 LICENCE_NOTE = f"[Source code]({SOURCE_URL}) · AGPL-3.0" if SOURCE_URL else "Licensed under AGPL-3.0"
 
 
@@ -68,6 +71,8 @@ with st.sidebar:
         st.markdown('<p class="er-side-label">Guest</p>', unsafe_allow_html=True)
         if st.button("Sign in or create account", type="primary", use_container_width=True):
             st.switch_page(pages["account"])
+    st.markdown('<p class="er-side-label">Appearance</p>', unsafe_allow_html=True)
+    theme_toggle(ALL_PAGE_PATHS)
     st.caption(LICENCE_NOTE)
 
 if notice := st.session_state.pop("auth_notice", None):
