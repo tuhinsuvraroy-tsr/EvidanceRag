@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=77"]  # PEP 639 license metadata
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evidencerag"
+version = "0.1.0"
+description = "Evidence-grounded document intelligence for research papers (Gemini + Pinecone + Postgres), with a reproducible RAG evaluation framework."
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.14,<3.15"
+# Direct dependencies only. Exact versions of everything (incl. transitive) live in requirements-lock.txt.
+dependencies = [
+    "pymupdf==2.2",               # PDF text extraction (AGPL-3.0: the reason this project is AGPL)
+    "psycopg[binary,pool]>=3.2",  # PostgreSQL (Supabase) metadata store
+    "numpy>=2.4",
+    "pydantic>=2.14",
+    "pydantic-settings>=2.16",
+    "pyyaml>=6.0",
+    "fastapi==0.166.0",
+    "uvicorn==0.56.0",
+    "python-multipart==0.0.34",   # required by FastAPI for multipart uploads
+    "httpx>=0.28",                # Gemini + Pinecone REST APIs, frontend API client
+    "streamlit==1.68.0",
+    "pandas>=3.1",
+    "psutil>=7",                  # memory measurements for operational metrics
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9.2", "pytest-cov>=7", "ruff>=0.17"]
+
+[project.scripts]
+evidencerag = "evidencerag.cli:main"
+evidencerag-eval = "evidencerag_eval.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: talks to the real services (Gemini, Pinecone, Postgres); needs credentials in the environment",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:importlib._bootstrap.*",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]
+ignore = ["S101", "S311", "S603", "B008", "E501"]  # E501: long prose strings (prompts, SQL) are fine
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B", "E501"]

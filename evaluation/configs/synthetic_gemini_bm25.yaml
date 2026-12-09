@@ -1,0 +1,10 @@
+# Synthetic self-test with the production embedder; only the retrieval mode differs between these configs.
+name: synthetic-gemini-bm25
+description: Synthetic corpus, gemini-embedding-001 (768-d), sentence chunks 256/32, retrieval mode=bm25.
+benchmark: evaluation/benchmarks/synthetic/questions.jsonl
+corpus_dir: evaluation/corpus/synthetic
+split: all
+chunking: {strategy: sentence, size_tokens: 256, overlap_tokens: 32, respect_sections: true}
+embedding: {backend: gemini, model: gemini-embedding-001, dim: 768}
+retrieval: {mode: bm25, ks: [1, 3, 5, 10]}
+generation: {enabled: false, provider: gemini, model: gemini-3.5-flash-lite, top_k: 6}

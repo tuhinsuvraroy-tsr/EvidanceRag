@@ -1,0 +1,17 @@
+# Never ship secrets or local data in the image.
+.env
+.env.*
+!.env.example
+.venv/
+data/
+evaluation/workspaces/
+evaluation/corpus/
+.git/
+.claude/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+**/__pycache__/
+tests/
+docs/screenshots/

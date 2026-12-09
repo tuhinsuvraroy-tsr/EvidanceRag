@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Local scratch data
+data/
+
+# Evaluation: corpora may be copyrighted/private; workspaces are rebuildable caches
+evaluation/corpus/*
+!evaluation/corpus/README.md
+evaluation/workspaces/
+# Raw run outputs are reproducible; commit selected summaries deliberately
+evaluation/results/*
+!evaluation/results/README.md
+
+# Personal design notes and working documents (kept locally, not published)
+/ARCHITECTURE.md
+/CHANGELOG.md
+/CLAUDE.md
+/CONTRIBUTING.md
+/DECISIONS.md
+/EXPERIMENTS.md
+/LEARNING_LOG.md
+/PROJECT_SPEC.md
+/SECURITY.md
+/TASKS.md
+
+# AI-assistant / tool configuration
+.claude/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

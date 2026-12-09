@@ -1,0 +1,95 @@
+"""HTTP API tests (FastAPI TestClient over in-memory services)."""
+
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from evidencerag.api.main import create_app
+from tests import pdf_factory as pf
+
+
+@pytest.fixture
+def client(services):
+    with TestClient(create_app(services=services)) as c:
+        yield c
+
+
+def _wait_ready(client, doc_id, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        doc = client.get(f"/api/documents/{doc_id}").json()
+        if doc["status"] in ("ready", "failed"):
+            return doc
+        time.sleep(0.05)
+    raise AssertionError("document did not finish processing")
+
+
+def test_health_and_system(client):
+    assert client.get("/api/health").json()["status"] == "ok"
+    system = client.get("/api/system").json()
+    assert system["config"]["storage"] == {"metadata": "memory", "vectors": "memory", "pinecone_index": None}
+    assert "llm_api_key" not in str(system) and system["counts"]["documents"] == 0
+
+
+def test_upload_multiple_ask_inspect_delete(client):
+    files = [
+        ("files", ("paper.pdf", pf.research_paper_pdf(), "application/pdf")),
+        ("files", ("notes.pdf", pf.single_column_pdf(["Notes about cooking pasta for 9 minutes."]), "application/pdf")),
+        ("files", ("fake.pdf", b"MZ not a pdf", "application/pdf")),
+    ]
+    response = client.post("/api/documents", files=files, data={"collection": "default"})
+    assert response.status_code == 202
+    results = response.json()["results"]
+    assert [r["accepted"] for r in results] == [True, True, False]
+    assert results[2]["error_code"] == "not_a_pdf"
+    paper = _wait_ready(client, results[0]["doc_id"])
+    assert paper["status"] == "ready" and paper["page_count"] == 4
+    assert len(client.get("/api/documents").json()) == 2
+
+    answer = client.post("/api/ask", json={"question": "How many epochs was the encoder fine-tuned for?"}).json()
+    assert answer["status"] == "answered"
+    cited = [e for e in answer["evidence"] if e["cited"]][0]["chunk"]
+    page = client.get(f"/api/documents/{cited['doc_id']}/pages/{cited['page_start']}").json()
+    assert "epochs" in page["text"]
+    image = client.get(f"/api/documents/{cited['doc_id']}/pages/{cited['page_start']}/image")
+    assert image.status_code == 200 and image.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+    scoped = client.post("/api/retrieve", json={"question": "pasta", "doc_ids": [results[1]["doc_id"]]}).json()
+    assert {c["doc_id"] for c in scoped["chunks"]} == {results[1]["doc_id"]}
+
+    assert client.delete(f"/api/documents/{paper['doc_id']}").status_code == 204
+    assert client.get(f"/api/documents/{paper['doc_id']}").status_code == 404
+    after = client.post("/api/retrieve", json={"question": "epochs encoder fine-tuned"}).json()
+    assert paper["doc_id"] not in {c["doc_id"] for c in after["chunks"]}
+
+
+def test_failed_upload_status_is_visible(client):
+    doc_id = client.post("/api/documents", files=[("files", ("locked.pdf", pf.encrypted_pdf(), "application/pdf"))]
+                         ).json()["results"][0]["doc_id"]
+    doc = _wait_ready(client, doc_id)
+    assert doc["status"] == "failed" and doc["error_code"] == "encrypted_pdf"
+
+
+def test_validation_errors(client):
+    assert client.post("/api/ask", json={"question": ""}).status_code == 422
+    assert client.post("/api/ask", json={"question": "x", "collection": "../etc"}).json()["error"]["code"] == "invalid_collection"
+    assert client.get("/api/documents/../../etc/passwd").status_code == 404
+    assert client.get("/api/documents/not-a-hex-id").status_code == 422
+    assert client.get("/api/evaluation/runs/..%2F..%2Fetc").status_code == 404
+
+
+def test_token_required_when_configured(services):
+    services.settings.api_token = SecretStr("s3cret-token")
+    with TestClient(create_app(services=services)) as c:
+        assert c.get("/api/health").status_code == 200  # health stays public
+        assert c.get("/api/documents").status_code == 401
+        assert c.get("/api/documents", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert c.get("/api/documents", headers={"Authorization": "Bearer s3cret-token"}).status_code == 200
+
+
+def test_rate_limit(client):
+    codes = [client.post("/api/retrieve", json={"question": "q"}, headers={"x-evidencerag-client": "abuser"}).status_code
+             for _ in range(22)]
+    assert codes.count(429) == 2

@@ -1,0 +1,115 @@
+"""Thin HTTP client for the EvidenceRAG API. The frontend never imports the RAG core."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+import httpx
+import streamlit as st
+
+
+@dataclass
+class ApiError(Exception):
+    code: str
+    message: str
+    status: int = 0
+
+    def __str__(self) -> str:
+        return self.message
+
+
+def _base_url() -> str:
+    return os.environ.get("EVIDENCERAG_API_URL", "http://127.0.0.1:8000").rstrip("/")
+
+
+@st.cache_resource
+def _client() -> httpx.Client:
+    headers = {}
+    token = os.environ.get("EVIDENCERAG_API_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return httpx.Client(base_url=_base_url(), headers=headers, timeout=httpx.Timeout(180, connect=5))
+
+
+def _session_id() -> str:
+    if "client_id" not in st.session_state:
+        import uuid
+
+        st.session_state.client_id = uuid.uuid4().hex
+    return st.session_state.client_id
+
+
+def _request(method: str, path: str, **kwargs) -> httpx.Response:
+    headers = kwargs.pop("headers", {}) | {"x-evidencerag-client": _session_id()}
+    try:
+        response = _client().request(method, path, headers=headers, **kwargs)
+    except httpx.ConnectError as exc:
+        raise ApiError("api_unreachable", "The EvidenceRAG API is not reachable. Is the backend running?") from exc
+    except httpx.TimeoutException as exc:
+        raise ApiError("api_timeout", "The request timed out. Please try again.") from exc
+    if response.status_code >= 400:
+        try:
+            error = response.json().get("error") or {}
+            if isinstance(response.json().get("detail"), list):  # FastAPI request-validation errors
+                error = {"code": "invalid_input", "message": response.json()["detail"][0].get("msg", "Invalid input.")}
+        except ValueError:
+            error = {}
+        raise ApiError(error.get("code", "http_error"), error.get("message", f"HTTP {response.status_code}"),
+                       response.status_code)
+    return response
+
+
+def health() -> dict:
+    return _request("GET", "/api/health").json()
+
+
+def system() -> dict:
+    return _request("GET", "/api/system").json()
+
+
+def collections() -> dict[str, int]:
+    return _request("GET", "/api/collections").json()
+
+
+def documents(collection: str | None = None) -> list[dict]:
+    params = {"collection": collection} if collection else None
+    return _request("GET", "/api/documents", params=params).json()
+
+
+def upload(files: list[tuple[str, bytes]], collection: str) -> dict:
+    payload = [("files", (name, data, "application/pdf")) for name, data in files]
+    return _request("POST", "/api/documents", files=payload, data={"collection": collection}).json()
+
+
+def delete_document(doc_id: str) -> None:
+    _request("DELETE", f"/api/documents/{doc_id}")
+
+
+def reprocess(doc_id: str) -> dict:
+    return _request("POST", f"/api/documents/{doc_id}/reprocess").json()
+
+
+def page_text(doc_id: str, page: int) -> dict:
+    return _request("GET", f"/api/documents/{doc_id}/pages/{page}").json()
+
+
+def page_image(doc_id: str, page: int) -> bytes:
+    return _request("GET", f"/api/documents/{doc_id}/pages/{page}/image", params={"zoom": 1.6}).content
+
+
+def ask(question: str, collection: str, doc_ids: list[str] | None, top_k: int, mode: str) -> dict:
+    body = {"question": question, "collection": collection, "doc_ids": doc_ids, "top_k": top_k, "mode": mode}
+    return _request("POST", "/api/ask", json=body).json()
+
+
+def reconcile() -> dict:
+    return _request("POST", "/api/maintenance/reconcile").json()
+
+
+def evaluation_runs() -> list[dict]:
+    return _request("GET", "/api/evaluation/runs").json()
+
+
+def evaluation_run(run_id: str) -> dict:
+    return _request("GET", f"/api/evaluation/runs/{run_id}").json()

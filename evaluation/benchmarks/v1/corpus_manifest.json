@@ -1,0 +1,6 @@
+{
+  "_comment": "List every PDF of the v1 corpus. PDFs themselves are not committed. Fill sha256 with `shasum -a 256 file.pdf`.",
+  "documents": [
+    {"file": "example-paper.pdf", "title": "TODO", "source_url": "https://arxiv.org/abs/XXXX.XXXXX", "license": "TODO (e.g. CC BY 4.0)", "sha256": "TODO"}
+  ]
+}

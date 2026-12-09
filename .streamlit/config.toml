@@ -1,0 +1,19 @@
+[theme]
+base = "light"
+primaryColor = "#1d5c63"
+backgroundColor = "#f7f8f9"
+secondaryBackgroundColor = "#eef1f3"
+textColor = "#1f2933"
+font = "sans-serif"
+
+[server]
+maxUploadSize = 20  # keep equal to EVIDENCERAG_MAX_UPLOAD_MB
+enableXsrfProtection = true
+enableCORS = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = false
