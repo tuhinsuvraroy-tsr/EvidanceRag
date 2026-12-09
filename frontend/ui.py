@@ -157,7 +157,7 @@ a { text-underline-offset: 3px; }
   /* opening animation (once per visit): soft entrance, held until the page is ready, then a cross-dissolve */
   .er-intro { position: fixed; inset: 0; z-index: 999999; background: var(--er-bg); display: flex; align-items: center;
     justify-content: center; pointer-events: none;
-    transition: opacity .8s cubic-bezier(.4, 0, .2, 1), visibility 0s linear .8s;
+    transition: opacity .8s cubic-bezier(.4, 0, .2, 1), visibility 0s linear .8s, background-color .4s ease;
     animation: er-intro-out .6s var(--er-ease) 21s forwards; }  /* safety net; normally dissolved by INTRO_JS */
   .er-intro.er-done { animation: none; opacity: 0; visibility: hidden; }
   .er-intro-stage { display: flex; flex-direction: column; align-items: center; gap: 0.9rem;
@@ -184,8 +184,7 @@ a { text-underline-offset: 3px; }
 @keyframes er-intro-out { to { opacity: 0; visibility: hidden; } }
 @keyframes er-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @keyframes er-stage-in { from { opacity: 0; transform: scale(.96); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
-/* While the intro is up, the page is laid out but invisible, so it can rise in smoothly instead of popping. */
-html.er-intro-active [data-testid="stMain"], html.er-intro-active [data-testid="stSidebar"] { opacity: 0; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0s !important;
     animation-iteration-count: 1 !important; transition: none !important; }
@@ -248,9 +247,11 @@ def opening_animation() -> None:
 
 
 # Smooth loading and navigation (runs once per page load; everything is skipped under reduced motion):
-#   * Opening: the page is laid out invisibly behind the intro. When it is ready — Streamlit has finished running the
+#   * Opening: the intro is an opaque full-screen layer, so the page loads unseen underneath it. (The page area is
+#     never hidden itself: the intro lives inside it and would disappear too.) When the page is ready — Streamlit has finished running the
 #     page (``data-test-script-state``), nothing has changed for 350 ms, fonts are loaded and the logo has had 1.4 s —
-#     the intro dissolves (0.8 s) while the page fades and rises into place. A 20 s cap never leaves anyone stuck.
+#     the intro dissolves (0.8 s) while the page's sections fade and rise into place one after another.
+#     A 20 s cap never leaves anyone stuck.
 #   * Navigation: when the URL path changes, the old page fades out quickly; once the new page has finished loading
 #     it fades in, instead of swapping abruptly.
 INTRO_JS = """
@@ -258,18 +259,20 @@ export default function () {
   const rootEl = document.documentElement;
   if (rootEl.dataset.erMotion) return;  // one controller per page load, however often the component mounts
   rootEl.dataset.erMotion = '1';
-  // Match the intro to the active theme immediately (no white flash in dark mode before theme_toggle paints).
-  const appEl = document.querySelector('[data-testid="stApp"]');
-  const rgb = appEl ? getComputedStyle(appEl).backgroundColor.match(/\\d+/g) : null;
-  if (rgb) {
-    const [r, g, b] = rgb.map(Number);
-    rootEl.dataset.erTheme = 0.299 * r + 0.587 * g + 0.114 * b < 128 ? 'dark' : 'light';
-  }
+  // Start the intro in the theme the page will settle on: the visitor's saved choice, else Light (theme_toggle pins
+  // Light on a first visit even when the computer is in dark mode), so the intro never changes colour midway.
+  rootEl.dataset.erTheme = (localStorage.getItem('er-theme') || 'Light') === 'Dark' ? 'dark' : 'light';
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ease = 'cubic-bezier(.2, .7, .2, 1)';
-  const root = document.documentElement;
-  const regions = () => ['[data-testid="stMain"]', '[data-testid="stSidebar"]']
-    .map((s) => document.querySelector(s)).filter(Boolean);
+  // The page's top-level sections (not the one holding the intro), then the sidebar.
+  const sections = () => {
+    const blocks = [...document.querySelectorAll(
+      '[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > *')]
+      .filter((el) => !el.querySelector('.er-intro') && el.getBoundingClientRect().height > 0);
+    const side = document.querySelector('[data-testid="stSidebarContent"]') ||
+                 document.querySelector('[data-testid="stSidebar"]');
+    return side ? [...blocks, side] : blocks;
+  };
   const scriptRunning = () => {
     const app = document.querySelector('[data-testid="stApp"]');
     const state = app ? app.getAttribute('data-test-script-state') : 'running';
@@ -280,7 +283,6 @@ export default function () {
     { duration: 800, delay, easing: ease, fill: 'backwards' });
 
   // ---- opening
-  if (!reduce) root.classList.add('er-intro-active');
   const started = performance.now();
   const MIN_MS = 1400, QUIET_MS = 350, MAX_MS = 20000;
   let lastChange = performance.now();
@@ -290,14 +292,15 @@ export default function () {
     observer.disconnect();
     const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
     Promise.race([fonts, new Promise((r) => setTimeout(r, 1500))]).then(() => {
+      // Start the sections at opacity 0 in the same frame the intro begins to fade (it is still opaque then),
+      // so nothing flashes; they rise in, staggered, while the intro dissolves above them.
+      if (!reduce) sections().forEach((el, i) => rise(el, 120 + Math.min(i, 8) * 45));
       intro.classList.add('er-done');
-      root.classList.remove('er-intro-active');
-      if (!reduce) regions().forEach((el, i) => rise(el, 150 + i * 60));
     });
   };
   const check = () => {
     const intro = document.querySelector('.er-intro');
-    if (!intro) { observer.disconnect(); root.classList.remove('er-intro-active'); return; }
+    if (!intro) { observer.disconnect(); return; }
     const now = performance.now();
     const ready = now - started > MIN_MS && !scriptRunning() && now - lastChange > QUIET_MS;
     if (ready || now - started > MAX_MS) { reveal(intro); return; }
