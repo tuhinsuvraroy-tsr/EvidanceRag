@@ -157,7 +157,12 @@ a { text-underline-offset: 3px; }
   /* opening animation (once per visit) */
   .er-intro { position: fixed; inset: 0; z-index: 999999; background: var(--er-bg); display: flex; align-items: center;
     justify-content: center; flex-direction: column; gap: 0.9rem; pointer-events: none;
-    animation: er-intro-out .45s var(--er-ease) 1.35s forwards; }
+    animation: er-intro-out .45s var(--er-ease) 21s forwards; }  /* safety net; normally faded by INTRO_JS */
+  .er-intro.er-done { animation: er-intro-out .45s var(--er-ease) 0s forwards; }
+  .er-intro-bar { width: 96px; height: 2px; border-radius: 2px; background: var(--er-line); overflow: hidden;
+    opacity: 0; animation: er-rise .4s var(--er-ease) 1s forwards; }
+  .er-intro-bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px;
+    background: var(--er-accent); animation: er-slide 1.1s ease-in-out 1s infinite; }
   .er-intro .er-doc { stroke-dasharray: 220; stroke-dashoffset: 220; animation: er-draw .75s var(--er-ease) .05s forwards; }
   .er-intro .er-line { stroke-dasharray: 40; stroke-dashoffset: 40; animation: er-draw .35s var(--er-ease) .45s forwards; }
   .er-intro .er-tick { stroke-dasharray: 40; stroke-dashoffset: 40; animation: er-draw .35s var(--er-ease) .75s forwards; }
@@ -172,6 +177,7 @@ a { text-underline-offset: 3px; }
 @keyframes er-draw { to { stroke-dashoffset: 0; } }
 @keyframes er-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes er-intro-out { to { opacity: 0; visibility: hidden; } }
+@keyframes er-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0s !important;
     animation-iteration-count: 1 !important; transition: none !important; }
@@ -227,9 +233,50 @@ def opening_animation() -> None:
     st.session_state.intro_shown = True
     st.markdown(
         f'<div class="er-intro" aria-hidden="true">{brand_mark(76)}'
-        '<div class="er-intro-name">Evidence<span>RAG</span></div></div>',
+        '<div class="er-intro-name">Evidence<span>RAG</span></div><div class="er-intro-bar"></div></div>',
         unsafe_allow_html=True,
     )
+    _intro_watcher(key="intro-watcher")
+
+
+# Keeps the opening animation up until the first page has really finished loading, then fades it out:
+#   * Streamlit has finished running the page script (``data-test-script-state`` on the app root is not "running"),
+#     so every API call the page makes (documents, chats, models…) is done;
+#   * nothing on the page has changed for 350 ms (late widgets and components have rendered);
+#   * web fonts are loaded (no text reflow after the fade);
+#   * the logo has had 1.3 s to draw. A 20 s cap (and a CSS fallback) never leaves a visitor stuck.
+INTRO_JS = """
+export default function () {
+  if (window.__erIntroWatch) return;
+  window.__erIntroWatch = true;
+  const started = performance.now();
+  const MIN_MS = 1300, QUIET_MS = 350, MAX_MS = 20000;
+  let lastChange = performance.now();
+  const observer = new MutationObserver(() => { lastChange = performance.now(); });
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  const scriptRunning = () => {
+    const app = document.querySelector('[data-testid="stApp"]');
+    const state = app ? app.getAttribute('data-test-script-state') : 'running';
+    return state === 'running' || state === 'initial' || state === 'rerunRequested';
+  };
+  const finish = (intro) => {
+    observer.disconnect();
+    const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    Promise.race([fonts, new Promise((r) => setTimeout(r, 1500))]).then(() => intro.classList.add('er-done'));
+  };
+  const check = () => {
+    const intro = document.querySelector('.er-intro');
+    if (!intro) { observer.disconnect(); return; }
+    const now = performance.now();
+    const ready = now - started > MIN_MS && !scriptRunning() && now - lastChange > QUIET_MS;
+    if (ready || now - started > MAX_MS) { finish(intro); return; }
+    setTimeout(check, 100);
+  };
+  setTimeout(check, 100);
+}
+"""
+
+_intro_watcher = st.components.v2.component("evidencerag.intro_watcher", js=INTRO_JS, isolate_styles=False)
 
 
 PROVIDER_LABELS = {"gemini": "Google", "groq": "Groq", "openrouter": "OpenRouter"}
