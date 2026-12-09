@@ -22,18 +22,27 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import PoolTimeout
 
 from evidencerag import __version__
-from evidencerag.api.schemas import PageResponse, QueryRequest, UploadItemResult, UploadResponse
-from evidencerag.api.security import RateLimiter, check_token, client_key
+from evidencerag.api.schemas import (
+    AskResponse,
+    Credentials,
+    PageResponse,
+    QueryRequest,
+    RegisterRequest,
+    UploadItemResult,
+    UploadResponse,
+)
+from evidencerag.api.security import SESSION_HEADER, RateLimiter, check_token, client_key
 from evidencerag.config import Settings, get_settings
 from evidencerag.errors import EvidenceRAGError, NotFound
 from evidencerag.logging_setup import configure_logging, request_id_var
-from evidencerag.models import DocumentRecord, RetrievalResult
+from evidencerag.models import Conversation, DocumentRecord, RetrievalResult, User
+from evidencerag.services.accounts import ConversationDetail, SignedIn, normalize_username
 from evidencerag.services.container import AppServices, build_services
 from evidencerag.services.documents import ConsistencyReport
-from evidencerag.services.qa import AnswerResult
 
 log = logging.getLogger(__name__)
 DOC_ID = Annotated[str, PathParam(pattern=r"^[0-9a-f]{16}$")]
+CONV_ID = Annotated[str, PathParam(pattern=r"^[0-9a-f]{16}$")]
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 RESULTS_DIR = Path("evaluation/results")
 
@@ -44,6 +53,8 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
     state: dict = {"services": services, "consistency": None, "processing_lock": threading.Lock()}
     ask_limiter = RateLimiter(limit=20, window_s=60)
     upload_limiter = RateLimiter(limit=10, window_s=300)
+    auth_limiter = RateLimiter(limit=10, window_s=300)  # sign-in / sign-up attempts per client
+    login_limiter = RateLimiter(limit=10, window_s=300)  # sign-in attempts per username (password guessing)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -71,6 +82,30 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
 
     def auth(request: Request) -> None:
         check_token(request, token)
+
+    def current_user(request: Request) -> User:
+        """Service token (UI ↔ API) plus the end user's session token. Every data endpoint uses this."""
+        check_token(request, token)
+        return svc().accounts.authenticate(request.headers.get(SESSION_HEADER))
+
+    def owned(doc_id: str, user: User) -> DocumentRecord:
+        doc = svc().documents.get(doc_id)
+        if doc.owner_id != user.user_id:  # same answer as a missing document: never reveal others' ids
+            raise NotFound("Document not found.")
+        return doc
+
+    def consistency_summary(report: ConsistencyReport | None) -> dict | None:
+        # Counts only: the per-document lists name other users' documents.
+        if report is None:
+            return None
+        return {
+            "consistent": report.consistent,
+            "checked_at": report.checked_at,
+            "interrupted_marked_failed": len(report.interrupted_marked_failed),
+            "deletions_completed": len(report.deletions_completed),
+            "orphan_vectors_deleted": report.orphan_vectors_deleted,
+            "documents_reindexed": len(report.documents_reindexed),
+        }
 
     # ------------------------------------------------------------------ middleware / errors
 
@@ -110,10 +145,53 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
     def health() -> dict:
         return {"status": "ok", "version": __version__}
 
-    @app.get("/api/system", dependencies=[Depends(auth)])
-    def system() -> dict:
+    # ------------------------------------------------------------------ accounts
+
+    @app.post("/api/auth/register", status_code=201, dependencies=[Depends(auth)])
+    def register(body: RegisterRequest, request: Request) -> SignedIn:
+        auth_limiter.check(client_key(request))
+        return svc().accounts.register(body.username, body.password, body.signup_code)
+
+    @app.post("/api/auth/login", dependencies=[Depends(auth)])
+    def login(body: Credentials, request: Request) -> SignedIn:
+        auth_limiter.check(client_key(request))
+        login_limiter.check(f"user:{normalize_username(body.username)}")
+        return svc().accounts.login(body.username, body.password)
+
+    @app.post("/api/auth/logout", status_code=204, dependencies=[Depends(auth)])
+    def logout(request: Request) -> Response:
+        svc().accounts.logout(request.headers.get(SESSION_HEADER, ""))
+        return Response(status_code=204)
+
+    @app.get("/api/auth/me")
+    def me(user: User = Depends(current_user)) -> User:
+        return user
+
+    @app.get("/api/auth/options", dependencies=[Depends(auth)])
+    def auth_options() -> dict:
+        return {"signup_open": settings.allow_signup, "signup_code_required": settings.signup_code is not None}
+
+    # ------------------------------------------------------------------ chats
+
+    @app.get("/api/conversations")
+    def list_conversations(user: User = Depends(current_user)) -> list[Conversation]:
+        return svc().accounts.conversations(user)
+
+    @app.get("/api/conversations/{conv_id}")
+    def get_conversation(conv_id: CONV_ID, user: User = Depends(current_user)) -> ConversationDetail:
+        return svc().accounts.conversation(user, conv_id)
+
+    @app.delete("/api/conversations/{conv_id}", status_code=204)
+    def delete_conversation(conv_id: CONV_ID, user: User = Depends(current_user)) -> Response:
+        svc().accounts.delete_conversation(user, conv_id)
+        return Response(status_code=204)
+
+    # ------------------------------------------------------------------ system
+
+    @app.get("/api/system")
+    def system(user: User = Depends(current_user)) -> dict:
         s = svc()
-        docs = s.documents.list()
+        docs = s.documents.list(owner_id=user.user_id)
         by_status: dict[str, int] = {}
         for d in docs:
             by_status[d.status] = by_status.get(d.status, 0) + 1
@@ -127,40 +205,40 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
                 "documents_by_status": by_status,
                 "pages": sum(d.page_count or 0 for d in docs if d.status == "ready"),
                 "chunks": sum(d.n_chunks for d in docs if d.status == "ready"),
-                "vectors_by_collection": s.vectors.namespace_counts(),
+                "collections": len({d.collection for d in docs}),
             },
-            "consistency": state["consistency"].model_dump() if state["consistency"] else None,
+            "consistency": consistency_summary(state["consistency"]),
         }
 
-    @app.post("/api/maintenance/reconcile", dependencies=[Depends(auth)])
-    def reconcile() -> ConsistencyReport:
+    @app.post("/api/maintenance/reconcile")
+    def reconcile(user: User = Depends(current_user)) -> dict:
         with state["processing_lock"]:
             state["consistency"] = svc().documents.reconcile()
-        return state["consistency"]
+        return consistency_summary(state["consistency"])
 
     # ------------------------------------------------------------------ documents
 
-    @app.get("/api/collections", dependencies=[Depends(auth)])
-    def collections() -> dict[str, int]:
-        return svc().documents.collections()
+    @app.get("/api/collections")
+    def collections(user: User = Depends(current_user)) -> dict[str, int]:
+        return svc().documents.collections(user.user_id)
 
-    @app.get("/api/documents", dependencies=[Depends(auth)])
-    def list_documents(collection: str | None = None) -> list[DocumentRecord]:
-        return svc().documents.list(collection)
+    @app.get("/api/documents")
+    def list_documents(user: User = Depends(current_user), collection: str | None = None) -> list[DocumentRecord]:
+        return svc().documents.list(collection, owner_id=user.user_id)
 
     def _process_in_background(doc_ids: list[str]) -> None:
         with state["processing_lock"]:  # one ingestion at a time keeps memory and API usage bounded
             for doc_id in doc_ids:
                 svc().documents.process(doc_id)
 
-    @app.post("/api/documents", status_code=202, dependencies=[Depends(auth)])
+    @app.post("/api/documents", status_code=202)
     async def upload_documents(
-        request: Request,
         background: BackgroundTasks,
         files: Annotated[list[UploadFile], File(description="One or more PDF files")],
+        user: User = Depends(current_user),
         collection: Annotated[str, Form()] = "default",
     ) -> UploadResponse:
-        upload_limiter.check(client_key(request))
+        upload_limiter.check(f"user:{user.user_id}")
         s = svc()
         if len(files) > s.settings.max_files_per_request:
             raise HTTPException(422, {"code": "too_many_files",
@@ -172,7 +250,7 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
             data = await upload.read(s.settings.max_upload_bytes + 1)
             name = upload.filename or "document.pdf"
             try:
-                record = s.documents.submit(name, data, collection)
+                record = s.documents.submit(name, data, collection, owner_id=user.user_id)
             except EvidenceRAGError as exc:
                 results.append(UploadItemResult(filename=name[:120], accepted=False, error_code=exc.code,
                                                 error_message=exc.message))
@@ -186,53 +264,62 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
             background.add_task(_process_in_background, accepted)
         return UploadResponse(collection=collection, results=results)
 
-    @app.get("/api/documents/{doc_id}", dependencies=[Depends(auth)])
-    def get_document(doc_id: DOC_ID) -> DocumentRecord:
-        return svc().documents.get(doc_id)
+    @app.get("/api/documents/{doc_id}")
+    def get_document(doc_id: DOC_ID, user: User = Depends(current_user)) -> DocumentRecord:
+        return owned(doc_id, user)
 
-    @app.delete("/api/documents/{doc_id}", status_code=204, dependencies=[Depends(auth)])
-    def delete_document(doc_id: DOC_ID) -> Response:
+    @app.delete("/api/documents/{doc_id}", status_code=204)
+    def delete_document(doc_id: DOC_ID, user: User = Depends(current_user)) -> Response:
+        owned(doc_id, user)
         with state["processing_lock"]:
             svc().documents.delete(doc_id)
         return Response(status_code=204)
 
-    @app.post("/api/documents/{doc_id}/reprocess", status_code=202, dependencies=[Depends(auth)])
-    def reprocess(doc_id: DOC_ID, background: BackgroundTasks) -> DocumentRecord:
-        doc = svc().documents.get(doc_id)
+    @app.post("/api/documents/{doc_id}/reprocess", status_code=202)
+    def reprocess(doc_id: DOC_ID, background: BackgroundTasks, user: User = Depends(current_user)) -> DocumentRecord:
+        doc = owned(doc_id, user)
         if doc.status in ("processing", "deleting", "pending"):
             raise HTTPException(409, {"code": "document_busy", "message": f"Document is {doc.status}."})
         background.add_task(_process_in_background, [doc_id])
         return doc
 
-    @app.get("/api/documents/{doc_id}/pages/{page_number}", dependencies=[Depends(auth)])
-    def get_page(doc_id: DOC_ID, page_number: int) -> PageResponse:
+    @app.get("/api/documents/{doc_id}/pages/{page_number}")
+    def get_page(doc_id: DOC_ID, page_number: int, user: User = Depends(current_user)) -> PageResponse:
+        owned(doc_id, user)
         for page in svc().documents.pages(doc_id):
             if page.page_number == page_number:
                 return PageResponse(**page.model_dump(exclude={"char_start", "char_end"}))
         raise NotFound("Page not found.")
 
-    @app.get("/api/documents/{doc_id}/pages/{page_number}/image", dependencies=[Depends(auth)])
-    def page_image(doc_id: DOC_ID, page_number: int, zoom: float = 1.5) -> Response:
+    @app.get("/api/documents/{doc_id}/pages/{page_number}/image")
+    def page_image(doc_id: DOC_ID, page_number: int, user: User = Depends(current_user), zoom: float = 1.5) -> Response:
+        owned(doc_id, user)
         png = svc().documents.render_page(doc_id, page_number, zoom=zoom)
         return Response(content=png, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
     # ------------------------------------------------------------------ retrieval / QA
 
-    @app.post("/api/retrieve", dependencies=[Depends(auth)])
-    def retrieve(body: QueryRequest, request: Request) -> RetrievalResult:
-        ask_limiter.check(client_key(request))
+    @app.post("/api/retrieve")
+    def retrieve(body: QueryRequest, user: User = Depends(current_user)) -> RetrievalResult:
+        ask_limiter.check(f"user:{user.user_id}")
         return svc().retriever.retrieve(body.question, collection=body.collection, doc_ids=body.doc_ids,
-                                        top_k=body.top_k, mode=body.mode)
+                                        top_k=body.top_k, mode=body.mode, owner_id=user.user_id)
 
-    @app.post("/api/ask", dependencies=[Depends(auth)])
-    def ask(body: QueryRequest, request: Request) -> AnswerResult:
-        ask_limiter.check(client_key(request))
-        return svc().qa.answer(body.question, collection=body.collection, doc_ids=body.doc_ids,
-                               top_k=body.top_k, mode=body.mode)
+    @app.post("/api/ask")
+    def ask(body: QueryRequest, user: User = Depends(current_user)) -> AskResponse:
+        """Answer a question from the user's documents and save it (with the answer) to a chat."""
+        ask_limiter.check(f"user:{user.user_id}")
+        s = svc()
+        if body.conversation_id is not None:
+            s.accounts.require_conversation(user, body.conversation_id)  # fail before spending an LLM call
+        result = s.qa.answer(body.question, collection=body.collection, doc_ids=body.doc_ids,
+                             top_k=body.top_k, mode=body.mode, owner_id=user.user_id)
+        message = s.accounts.record_answer(user, body.conversation_id, result.question, result.model_dump(mode="json"))
+        return AskResponse(**result.model_dump(), conversation_id=message.conv_id, message_id=message.message_id)
 
     # ------------------------------------------------------------------ evaluation results (read-only)
 
-    @app.get("/api/evaluation/runs", dependencies=[Depends(auth)])
+    @app.get("/api/evaluation/runs", dependencies=[Depends(current_user)])
     def evaluation_runs() -> list[dict]:
         runs = []
         if RESULTS_DIR.is_dir():
@@ -242,7 +329,7 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
                     runs.append(json.loads(summary.read_text()))
         return runs
 
-    @app.get("/api/evaluation/runs/{run_id}", dependencies=[Depends(auth)])
+    @app.get("/api/evaluation/runs/{run_id}", dependencies=[Depends(current_user)])
     def evaluation_run(run_id: str) -> dict:
         if not RUN_ID_RE.match(run_id):
             raise NotFound("Run not found.")

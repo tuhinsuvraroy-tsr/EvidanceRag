@@ -4,21 +4,19 @@ import json
 import logging
 
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from evidencerag.api.main import create_app
 from evidencerag.config import Settings
 from evidencerag.errors import ConfigurationError
 from evidencerag.generation.providers.mock import MockProvider
 from evidencerag.services.container import build_services
 from tests import pdf_factory as pf
-from tests.conftest import offline_settings
+from tests.conftest import api_client, offline_settings
 
 
 @pytest.fixture
 def client(services):
-    with TestClient(create_app(services=services)) as c:
+    with api_client(services) as c:
         yield c
 
 
@@ -38,7 +36,7 @@ def test_hostile_uploads_rejected_before_parsing(client, name, data, code):
 
 def test_oversized_upload_rejected(services):
     services.settings.max_upload_mb = 1
-    with TestClient(create_app(services=services)) as c:
+    with api_client(services) as c:
         big = b"%PDF-1.7\n" + b"0" * (1024 * 1024 + 10)
         result = c.post("/api/documents", files=[("files", ("big.pdf", big, "application/pdf"))]).json()["results"][0]
     assert result["error_code"] == "file_too_large"
@@ -46,7 +44,7 @@ def test_oversized_upload_rejected(services):
 
 def test_too_many_files_rejected(services):
     services.settings.max_files_per_request = 2
-    with TestClient(create_app(services=services)) as c:
+    with api_client(services) as c:
         files = [("files", (f"f{i}.pdf", pf.single_column_pdf([f"doc {i}"]), "application/pdf")) for i in range(3)]
         response = c.post("/api/documents", files=files)
     assert response.status_code == 422 and response.json()["error"]["code"] == "too_many_files"
@@ -140,7 +138,7 @@ def test_storage_budget_rejects_uploads(services, monkeypatch):
 def test_database_outage_returns_clear_503(services, monkeypatch):
     import psycopg
 
-    with TestClient(create_app(services=services)) as c:
+    with api_client(services) as c:
         def down(*args, **kwargs):
             raise psycopg.OperationalError("connection refused")
 

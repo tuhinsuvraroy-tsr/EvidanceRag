@@ -1,5 +1,5 @@
 # EvidenceRAG — single container running the FastAPI backend (internal, 127.0.0.1:8000)
-# and the Streamlit UI (public, on $PORT; 7860 by default). Deployed on Northflank (public port 7860).
+# and the Streamlit UI (public, on $PORT; 7860 by default). Deployed on Render (render.yaml); Render sets $PORT.
 #
 #   docker build -t evidencerag .
 #   docker run --env-file .env -p 7860:7860 evidencerag

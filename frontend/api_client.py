@@ -40,8 +40,16 @@ def _session_id() -> str:
     return st.session_state.client_id
 
 
+def signed_in_user() -> dict | None:
+    auth = st.session_state.get("auth")
+    return auth["user"] if auth else None
+
+
 def _request(method: str, path: str, **kwargs) -> httpx.Response:
     headers = kwargs.pop("headers", {}) | {"x-evidencerag-client": _session_id()}
+    auth = st.session_state.get("auth")
+    if auth:
+        headers["x-evidencerag-session"] = auth["token"]
     try:
         response = _client().request(method, path, headers=headers, **kwargs)
     except httpx.ConnectError as exc:
@@ -55,9 +63,49 @@ def _request(method: str, path: str, **kwargs) -> httpx.Response:
                 error = {"code": "invalid_input", "message": response.json()["detail"][0].get("msg", "Invalid input.")}
         except ValueError:
             error = {}
+        if error.get("code") == "session_expired" and auth:
+            # The sign-in ended (expired, or signed out elsewhere): go back to the sign-in screen.
+            st.session_state.pop("auth", None)
+            st.session_state.auth_notice = "Your session has ended. Please sign in again."
+            st.rerun()
         raise ApiError(error.get("code", "http_error"), error.get("message", f"HTTP {response.status_code}"),
                        response.status_code)
     return response
+
+
+# ----------------------------------------------------------------------------- accounts
+
+
+def auth_options() -> dict:
+    return _request("GET", "/api/auth/options").json()
+
+
+def login(username: str, password: str) -> dict:
+    return _request("POST", "/api/auth/login", json={"username": username, "password": password}).json()
+
+
+def register(username: str, password: str, signup_code: str | None = None) -> dict:
+    body = {"username": username, "password": password, "signup_code": signup_code or None}
+    return _request("POST", "/api/auth/register", json=body).json()
+
+
+def logout() -> None:
+    _request("POST", "/api/auth/logout")
+
+
+# ----------------------------------------------------------------------------- chats
+
+
+def conversations() -> list[dict]:
+    return _request("GET", "/api/conversations").json()
+
+
+def conversation(conv_id: str) -> dict:
+    return _request("GET", f"/api/conversations/{conv_id}").json()
+
+
+def delete_conversation(conv_id: str) -> None:
+    _request("DELETE", f"/api/conversations/{conv_id}")
 
 
 def health() -> dict:
@@ -98,8 +146,10 @@ def page_image(doc_id: str, page: int) -> bytes:
     return _request("GET", f"/api/documents/{doc_id}/pages/{page}/image", params={"zoom": 1.6}).content
 
 
-def ask(question: str, collection: str, doc_ids: list[str] | None, top_k: int, mode: str) -> dict:
-    body = {"question": question, "collection": collection, "doc_ids": doc_ids, "top_k": top_k, "mode": mode}
+def ask(question: str, collection: str, doc_ids: list[str] | None, top_k: int, mode: str,
+        conversation_id: str | None = None) -> dict:
+    body = {"question": question, "collection": collection, "doc_ids": doc_ids, "top_k": top_k, "mode": mode,
+            "conversation_id": conversation_id}
     return _request("POST", "/api/ask", json=body).json()
 
 

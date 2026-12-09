@@ -96,9 +96,11 @@ class QAService:
         top_k: int | None = None,
         mode: RetrievalMode | None = None,
         min_evidence_score: float | None = None,
+        owner_id: str | None = None,
     ) -> AnswerResult:
         started = time.perf_counter()
-        retrieval = self._retriever.retrieve(question, collection=collection, doc_ids=doc_ids, top_k=top_k, mode=mode)
+        retrieval = self._retriever.retrieve(question, collection=collection, doc_ids=doc_ids, top_k=top_k, mode=mode,
+                                             owner_id=owner_id)
         latency = {"retrieval_ms": retrieval.latency_ms.get("total_ms", 0.0)}
         base = {
             "question": retrieval.query,

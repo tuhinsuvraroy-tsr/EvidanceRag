@@ -43,25 +43,27 @@ class Retriever:
         self._vectors = vectors
         self._embedder = embedder
         self._settings = settings
-        self._bm25_cache: dict[str, tuple[str, BM25Index]] = {}
+        self._bm25_cache: dict[tuple[str | None, str], tuple[str, BM25Index]] = {}
         self._bm25_lock = threading.Lock()
 
     # ------------------------------------------------------------------ helpers
 
-    def _bm25(self, collection: str) -> BM25Index:
+    def _bm25(self, collection: str, owner_id: str | None) -> BM25Index:
+        # One index per (owner, collection): term statistics never mix different users' documents.
+        key = (owner_id, collection)
         version = self._repo.data_version()
         with self._bm25_lock:
-            cached = self._bm25_cache.get(collection)
+            cached = self._bm25_cache.get(key)
             if cached and cached[0] == version:
                 return cached[1]
-        chunks = self._repo.list_chunks(collection=collection)
+        chunks = self._repo.list_chunks(collection=collection, owner_id=owner_id)
         index = BM25Index([c.chunk_id for c in chunks], [c.text for c in chunks])
         with self._bm25_lock:
-            self._bm25_cache[collection] = (version, index)
+            self._bm25_cache[key] = (version, index)
         return index
 
-    def _scope(self, collection: str, doc_ids: list[str] | None) -> list[DocumentRecord]:
-        docs = [d for d in self._repo.list_documents(collection) if d.status == "ready"]
+    def _scope(self, collection: str, doc_ids: list[str] | None, owner_id: str | None) -> list[DocumentRecord]:
+        docs = [d for d in self._repo.list_documents(collection, owner_id) if d.status == "ready"]
         if doc_ids is not None:
             wanted = set(doc_ids)
             docs = [d for d in docs if d.doc_id in wanted]
@@ -77,7 +79,9 @@ class Retriever:
         doc_ids: list[str] | None = None,
         top_k: int | None = None,
         mode: RetrievalMode | None = None,
+        owner_id: str | None = None,
     ) -> RetrievalResult:
+        """``owner_id`` limits the search to one user's documents (always set by the API)."""
         query = (query or "").strip()
         if not query:
             raise ValidationError("The question is empty.", code="empty_question")
@@ -92,7 +96,7 @@ class Retriever:
         timings: dict[str, float] = {}
 
         t0 = time.perf_counter()
-        docs = self._scope(collection, doc_ids)
+        docs = self._scope(collection, doc_ids, owner_id)
         timings["scope_ms"] = (time.perf_counter() - t0) * 1000
         if not docs:
             return RetrievalResult(
@@ -118,7 +122,7 @@ class Retriever:
         bm25_ranking: list[str] = []
         if mode in ("bm25", "hybrid"):
             t = time.perf_counter()
-            index = self._bm25(collection)
+            index = self._bm25(collection, owner_id)
             allowed = {cid for cid in index.ids if cid.rsplit("-", 1)[0] in docs_by_id}
             hits = index.search(query, candidate_k, allowed=allowed)
             timings["bm25_ms"] = (time.perf_counter() - t) * 1000

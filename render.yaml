@@ -1,0 +1,27 @@
+# Render Blueprint (https://render.com/docs/blueprint-spec).
+# Render dashboard → New → Blueprint → pick this repository. Render builds the Dockerfile, asks for the
+# secrets marked `sync: false`, and redeploys on every push to the default branch.
+services:
+  - type: web
+    name: evidencerag
+    runtime: docker
+    plan: free
+    region: ohio              # same region as the Neon database (us-east-2); Pinecone is in us-east-1
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /_stcore/health
+    autoDeploy: true
+    envVars:
+      # Required secrets — entered once in the Render dashboard, never committed.
+      - key: EVIDENCERAG_LLM_API_KEY
+        sync: false
+      - key: EVIDENCERAG_PINECONE_API_KEY
+        sync: false
+      - key: EVIDENCERAG_DATABASE_URL     # Neon *pooled* connection string, without quotes
+        sync: false
+      - key: EVIDENCERAG_SOURCE_URL       # this repository's URL (AGPL-3.0 §13)
+        sync: false
+      # Accounts: anyone can sign up by default. Lower the limit or set EVIDENCERAG_SIGNUP_CODE in the
+      # dashboard to make the demo invite-only.
+      - key: EVIDENCERAG_MAX_USERS
+        value: "100"

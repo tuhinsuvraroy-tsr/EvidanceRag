@@ -14,6 +14,7 @@ Consistency model:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 
@@ -64,8 +65,8 @@ class DocumentService:
 
     # ------------------------------------------------------------------ queries
 
-    def list(self, collection: str | None = None) -> list[DocumentRecord]:
-        return self._repo.list_documents(collection)
+    def list(self, collection: str | None = None, owner_id: str | None = None) -> list[DocumentRecord]:
+        return self._repo.list_documents(collection, owner_id)
 
     def get(self, doc_id: str) -> DocumentRecord:
         doc = self._repo.get_document(doc_id)
@@ -90,20 +91,30 @@ class DocumentService:
             pixmap = pdf[page_number - 1].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
             return pixmap.tobytes("png")
 
-    def collections(self) -> dict[str, int]:
-        return self._repo.list_collections()
+    def collections(self, owner_id: str | None = None) -> dict[str, int]:
+        return self._repo.list_collections(owner_id)
+
+    def claim_unowned(self, owner_id: str) -> int:
+        """Assign documents uploaded before user accounts existed to one user."""
+        return self._repo.assign_unowned(owner_id)
 
     # ------------------------------------------------------------------ submit / process
 
-    def submit(self, filename: str | None, data: bytes, collection: str = "default") -> DocumentRecord:
+    def submit(
+        self, filename: str | None, data: bytes, collection: str = "default", owner_id: str | None = None
+    ) -> DocumentRecord:
         """Validate and register an upload (status=pending). Parsing happens in ``process``."""
         validate_collection(collection)
         upload = validate_upload(data, filename, max_bytes=self._settings.max_upload_bytes)
-        existing = self._repo.find_by_sha(upload.sha256)
+        existing = self._repo.find_by_sha(upload.sha256, owner_id)
         if existing is not None:
             raise DuplicateDocument(
                 f"This file was already uploaded as '{existing.filename}' in collection '{existing.collection}'."
             )
+        if owner_id is not None and self._repo.count_documents(owner_id) >= self._settings.max_documents_per_user:
+            raise UploadRejected(
+                f"You have reached the limit of {self._settings.max_documents_per_user} documents. "
+                "Delete some to upload more.", code="document_limit")
         if self._repo.count_documents() >= self._settings.max_documents:
             raise UploadRejected(
                 f"The document limit ({self._settings.max_documents}) has been reached.", code="document_limit"
@@ -116,9 +127,13 @@ class DocumentService:
                 code="storage_limit",
             )
         now = now_iso()
+        # Two users may upload the same file: each gets their own copy, so the id includes the owner.
+        doc_id = upload.doc_id if owner_id is None else hashlib.sha256(
+            f"{owner_id}:{upload.sha256}".encode()).hexdigest()[:16]
         record = DocumentRecord(
-            doc_id=upload.doc_id,
+            doc_id=doc_id,
             collection=collection,
+            owner_id=owner_id,
             filename=upload.filename,
             sha256=upload.sha256,
             size_bytes=upload.size_bytes,

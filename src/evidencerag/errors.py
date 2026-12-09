@@ -38,6 +38,21 @@ class ExtractionError(EvidenceRAGError):
     http_status = 422
 
 
+class Unauthorized(EvidenceRAGError):
+    code = "unauthorized"
+    http_status = 401
+
+
+class Forbidden(EvidenceRAGError):
+    code = "forbidden"
+    http_status = 403
+
+
+class Conflict(EvidenceRAGError):
+    code = "conflict"
+    http_status = 409
+
+
 class NotFound(EvidenceRAGError):
     code = "not_found"
     http_status = 404

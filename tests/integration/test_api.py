@@ -8,11 +8,12 @@ from pydantic import SecretStr
 
 from evidencerag.api.main import create_app
 from tests import pdf_factory as pf
+from tests.conftest import TEST_PASSWORD, api_client
 
 
 @pytest.fixture
 def client(services):
-    with TestClient(create_app(services=services)) as c:
+    with api_client(services) as c:
         yield c
 
 
@@ -84,9 +85,15 @@ def test_token_required_when_configured(services):
     services.settings.api_token = SecretStr("s3cret-token")
     with TestClient(create_app(services=services)) as c:
         assert c.get("/api/health").status_code == 200  # health stays public
-        assert c.get("/api/documents").status_code == 401
-        assert c.get("/api/documents", headers={"Authorization": "Bearer wrong"}).status_code == 401
-        assert c.get("/api/documents", headers={"Authorization": "Bearer s3cret-token"}).status_code == 200
+        register = {"username": "alice", "password": TEST_PASSWORD}
+        assert c.post("/api/auth/register", json=register).status_code == 401  # service token comes first
+        bearer = {"Authorization": "Bearer s3cret-token"}
+        session = c.post("/api/auth/register", json=register, headers=bearer).json()["token"]
+        assert c.get("/api/documents", headers={"x-evidencerag-session": session}).status_code == 401
+        assert c.get("/api/documents", headers={"Authorization": "Bearer wrong",
+                                                "x-evidencerag-session": session}).status_code == 401
+        assert c.get("/api/documents", headers=bearer).status_code == 401  # no user session
+        assert c.get("/api/documents", headers={**bearer, "x-evidencerag-session": session}).status_code == 200
 
 
 def test_rate_limit(client):

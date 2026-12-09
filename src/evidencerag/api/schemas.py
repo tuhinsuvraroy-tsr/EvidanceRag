@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from evidencerag.config import RetrievalMode
+from evidencerag.services.qa import AnswerResult
 
 
 class QueryRequest(BaseModel):
@@ -13,6 +14,22 @@ class QueryRequest(BaseModel):
     doc_ids: list[str] | None = Field(None, max_length=200)
     top_k: int | None = Field(None, ge=1, le=20)
     mode: RetrievalMode | None = None
+    # /api/ask only: add the question to this chat; omit to start a new chat.
+    conversation_id: str | None = Field(None, pattern=r"^[0-9a-f]{16}$")
+
+
+class AskResponse(AnswerResult):
+    conversation_id: str
+    message_id: int
+
+
+class Credentials(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+class RegisterRequest(Credentials):
+    signup_code: str | None = Field(None, max_length=256)
 
 
 class UploadItemResult(BaseModel):

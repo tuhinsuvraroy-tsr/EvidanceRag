@@ -12,6 +12,7 @@ from evidencerag.errors import ConfigurationError
 from evidencerag.generation.providers.base import LLMProvider
 from evidencerag.generation.providers.mock import MockProvider
 from evidencerag.retrieval.retriever import Retriever
+from evidencerag.services.accounts import AccountService
 from evidencerag.services.documents import DocumentService
 from evidencerag.services.qa import QAService
 from evidencerag.storage.repository import InMemoryRepository, MetadataRepository
@@ -29,6 +30,7 @@ class AppServices:
     documents: DocumentService
     retriever: Retriever
     qa: QAService
+    accounts: AccountService
 
     def close(self) -> None:
         close = getattr(self.repo, "close", None)
@@ -106,4 +108,5 @@ def build_services(
     retriever = Retriever(repo, vectors, embedder, settings)
     documents = DocumentService(repo, vectors, embedder, counter, settings)
     qa = QAService(retriever, llm, settings)
-    return AppServices(settings, repo, vectors, embedder, counter, llm, documents, retriever, qa)
+    accounts = AccountService(repo.account_store(), settings)
+    return AppServices(settings, repo, vectors, embedder, counter, llm, documents, retriever, qa, accounts)

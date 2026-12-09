@@ -1,7 +1,7 @@
 """Application configuration.
 
 All settings come from environment variables prefixed ``EVIDENCERAG_`` (or a local ``.env`` file;
-on Northflank, from a secret group). Validated once at start-up so misconfiguration fails
+on Render, from the service's environment variables). Validated once at start-up so misconfiguration fails
 loudly instead of mid-request. Secrets are ``SecretStr`` and never appear in ``public_summary``.
 """
 
@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     max_files_per_request: int = Field(10, ge=1, le=50)
     max_question_chars: int = Field(2000, ge=10)
     max_documents: int = Field(200, ge=1)
+    max_documents_per_user: int = Field(50, ge=1)
     # Neon Free includes 1 GB per project; keep headroom for indexes and WAL.
     max_total_storage_mb: int = Field(800, ge=1)
 
@@ -103,7 +104,13 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     api_token: SecretStr | None = None  # shared secret between UI and API
-    app_password: SecretStr | None = None  # optional password gate for the public UI
+
+    # --- User accounts
+    allow_signup: bool = True
+    # When set, creating an account requires this code (keeps a public demo invite-only).
+    signup_code: SecretStr | None = None
+    max_users: int = Field(100, ge=1)
+    session_ttl_hours: int = Field(168, ge=1, le=24 * 90)  # how long a sign-in stays valid (default 7 days)
 
     # Public URL of this app's source code. AGPL-3.0 §13 requires offering the source to network users.
     source_url: str | None = None
@@ -158,7 +165,8 @@ class Settings(BaseSettings):
         if self.vector_backend == "pinecone":
             flows.append("Embedding vectors and chunk location metadata (no text) → Pinecone")
         if self.metadata_backend == "postgres":
-            flows.append("Original PDFs, extracted text and chunks → your Postgres database (Neon)")
+            flows.append("Original PDFs, extracted text, chunks, accounts (password hashes only) and chat history "
+                         "→ your Postgres database (Neon)")
         return flows
 
     def public_summary(self) -> dict:
@@ -188,11 +196,14 @@ class Settings(BaseSettings):
                 "max_pages": self.max_pages,
                 "max_files_per_request": self.max_files_per_request,
                 "max_documents": self.max_documents,
+                "max_documents_per_user": self.max_documents_per_user,
                 "max_total_storage_mb": self.max_total_storage_mb,
             },
             "source_url": self.source_url,
             "external_data_flows": self.external_data_flows(),
             "api_auth_enabled": self.api_token is not None,
+            "accounts": {"signup_open": self.allow_signup, "signup_code_required": self.signup_code is not None,
+                         "session_ttl_hours": self.session_ttl_hours},
         }
 
 

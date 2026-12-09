@@ -6,7 +6,8 @@ import api_client as api
 import streamlit as st
 import ui
 
-ui.header("System & privacy", "What this deployment runs, where your data goes, and whether the stores are consistent.")
+ui.header("System & privacy", "What this deployment runs, where your data goes, and whether the stores are consistent. "
+          "Counts below are for your account only.")
 
 try:
     info = api.system()
@@ -19,7 +20,7 @@ c1, c2, c3, c4 = st.columns(4)
 c1.metric("Documents", counts["documents"])
 c2.metric("Ready pages", counts["pages"])
 c3.metric("Indexed chunks", counts["chunks"])
-c4.metric("Vectors", sum(counts["vectors_by_collection"].values()))
+c4.metric("Collections", counts["collections"])
 
 st.markdown("#### Where your data goes")
 for flow in info["config"]["external_data_flows"]:

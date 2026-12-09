@@ -7,12 +7,14 @@ EvidenceRAG is two things, kept architecturally separate:
 
 1. **A document-intelligence app** — upload PDFs, ask questions across one or many papers, get answers whose
    citations are *validated* against the evidence actually retrieved, and open the original page behind any citation.
+   Each user has an account: their documents and saved chats are private to them and still there next time they
+   sign in.
 2. **A RAG evaluation framework** — reproducible experiments over chunking, embeddings, retrieval method and
    generation, with retrieval metrics (Recall/Precision/MRR/nDCG@k), abstention and citation metrics, bootstrap
    confidence intervals and paired comparisons.
 
-> **Status (honest):** the application and evaluation framework are implemented and tested (136 automated tests,
-> 87 % line coverage offline, plus a live end-to-end test against the real services). The only experiment results
+> **Status (honest):** the application and evaluation framework are implemented and tested (automated unit, integration
+> and security tests run offline, plus a live end-to-end test against the real services). The only experiment results
 > so far are on a **synthetic** pipeline-test corpus; the human-verified benchmark is **not written yet**
 > (`evaluation/benchmarks/v1`, status *incomplete*). No research claims are made.
 
@@ -46,11 +48,12 @@ flowchart LR
   subgraph UI["Streamlit UI (public :7860)"]
     Ask & Docs[Documents] & Eval[Evaluation] & Sys[System]
   end
-  UI -->|HTTP + bearer token| API["FastAPI (127.0.0.1:8000)"]
+  UI -->|HTTP + bearer token + user session| API["FastAPI (127.0.0.1:8000)"]
+  API --> AC[AccountService<br/>users · sessions · chats] --> PG
   API --> DS[DocumentService] & QA[QAService]
   DS --> EX[PyMuPDF extraction<br/>layout + headers + sections] --> CH[Chunker<br/>sentence / fixed tokens]
   CH --> EMB[Gemini embeddings<br/>768-d, task-typed]
-  EMB --> PG[(Neon Postgres<br/>documents · pages · chunks · embeddings · PDFs)]
+  EMB --> PG[(Neon Postgres<br/>documents · pages · chunks · embeddings · PDFs<br/>users · chats)]
   EMB --> PC[(Pinecone<br/>vectors + location metadata)]
   QA --> RET[Retriever<br/>dense · BM25 · hybrid RRF] --> PC & PG
   QA --> GEN[Gemini generation<br/>structured JSON] --> VAL[Citation validator]
@@ -64,8 +67,15 @@ orphaned or missing vectors) — re-indexing from stored embeddings, without pay
 
 **Security.** Uploads are validated before parsing (type, magic bytes, size, page count) and stored by content hash;
 retrieved text is treated as untrusted (prompt-injection markers neutralised, rules kept in the system instruction);
-SQL is fully parameterised; the API listens on loopback behind a bearer token, with rate limits and an optional UI
-password; logs never contain document text or questions; secrets live only in environment variables.
+SQL is fully parameterised; the API listens on loopback behind a bearer token, with rate limits; logs never contain
+document text or questions; secrets live only in environment variables.
+
+**Accounts.** Users sign up with a username and password. Passwords are stored as salted scrypt hashes and session
+tokens only as SHA-256 hashes, so a leaked table cannot be used to sign in. Sign-in errors do not reveal whether a
+username exists, and attempts are rate-limited per client and per username. Every document and chat carries its
+owner: listing, page access, retrieval (dense, BM25 and hybrid) and chats are filtered to the signed-in user, and
+another user's document or chat id returns *not found*. Sign-up can be made invite-only (`EVIDENCERAG_SIGNUP_CODE`)
+or closed (`EVIDENCERAG_ALLOW_SIGNUP=false`).
 
 ## Tech stack
 
@@ -163,15 +173,16 @@ questions reuse document wording, so ceiling scores are expected. Real results a
 ## Deployment
 
 A single Docker image runs the API (loopback only, protected by a per-container token) and the UI (on `$PORT`).
-All state lives in Postgres + Pinecone, so the container is stateless. It is deployed on Northflank as a
-*combined service* (build from this repository's Dockerfile and deploy in one step):
+All state — documents, accounts and chats — lives in Postgres + Pinecone, so the container is stateless. It is
+deployed on Render's free web-service plan from [`render.yaml`](render.yaml):
 
-1. Northflank → project → **Create new → Secret group**: add `EVIDENCERAG_LLM_API_KEY`, `EVIDENCERAG_PINECONE_API_KEY`,
-   `EVIDENCERAG_DATABASE_URL` (Neon *pooled* connection string), `EVIDENCERAG_APP_PASSWORD` and
-   `EVIDENCERAG_SOURCE_URL` (this repository's URL), restricted to runtime variables.
-2. **Create new → Combined service** → this GitHub repository and branch → build type **Dockerfile** (`/Dockerfile`,
-   context `/`) → port **7860**, HTTP, **public** → smallest plan with 512 MB RAM.
-3. Deploy. Northflank builds the image on every push and serves it at a `*.code.run` URL.
+1. Render dashboard → **New → Blueprint** → connect this GitHub repository.
+2. Enter the secrets Render asks for: `EVIDENCERAG_LLM_API_KEY`, `EVIDENCERAG_PINECONE_API_KEY`,
+   `EVIDENCERAG_DATABASE_URL` (Neon *pooled* connection string) and `EVIDENCERAG_SOURCE_URL` (this repository's URL).
+3. Apply. Render builds the Dockerfile, serves the app at `https://<name>.onrender.com` and redeploys on every push.
+
+The database tables (including users and chats) are created automatically on first start. On the free plan the
+service sleeps after 15 minutes without traffic; the next visit wakes it in about a minute.
 
 Run the same image locally: `docker build -t evidencerag . && docker run --env-file .env -p 7860:7860 evidencerag`.
 
@@ -182,6 +193,9 @@ Run the same image locally: `docker build -t evidencerag . && docker run --env-f
 * The similarity-threshold abstention gate is off until calibrated on a dev split.
 * Document text is sent to Google (embeddings, generation) and vectors to Pinecone — do not upload confidential documents to a public demo.
 * Single-process rate limiting and background ingestion (fine for a demo, not for multi-worker production).
+* Sign-in lasts for the browser tab: reloading the page asks you to sign in again (your documents and chats stay
+  saved). No password reset or e-mail verification yet.
+* Each question in a chat is answered on its own; earlier questions are saved but not used as conversation context.
 
 ## Repository map
 
@@ -192,6 +206,7 @@ frontend/               Streamlit UI (talks to the API only)
 evaluation/             benchmarks, experiment configs, results
 tests/                  unit · integration · security · e2e (live)
 deploy/                 container start script
+render.yaml             Render deployment blueprint
 ```
 
 ## Licence

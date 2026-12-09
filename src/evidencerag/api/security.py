@@ -3,6 +3,8 @@
 * Bearer token: when ``EVIDENCERAG_API_TOKEN`` is set, every endpoint except /api/health requires
   ``Authorization: Bearer <token>`` (constant-time comparison). In the Docker image the UI and API run
   in one container and the token is generated at start-up, so the API is never callable without it.
+* User sessions: endpoints that touch user data also require ``X-EvidenceRAG-Session: <token>``, the
+  token returned by /api/auth/login (see services/accounts.py). Documents and chats are scoped to that user.
 * Rate limiting: a small in-memory sliding window per client, protecting the paid/quota-limited
   Gemini API and the upload pipeline from abuse on a public demo. Single-process only (documented).
 """
@@ -15,6 +17,8 @@ import time
 from collections import defaultdict, deque
 
 from fastapi import HTTPException, Request, status
+
+SESSION_HEADER = "x-evidencerag-session"
 
 
 def check_token(request: Request, expected: str | None) -> None:

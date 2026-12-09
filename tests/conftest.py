@@ -12,8 +12,11 @@ credentials are present in the environment.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
+from fastapi.testclient import TestClient
 
 from evidencerag.config import Settings
 from evidencerag.embeddings.hashing import HashingEmbedder
@@ -35,7 +38,7 @@ def offline_settings(**overrides) -> Settings:
     base = dict(
         metadata_backend="memory", vector_backend="memory", embedding_backend="hashing", embedding_dim=256,
         llm_provider="mock", chunk_size_tokens=64, chunk_overlap_tokens=8, top_k=4,
-        database_url=None, pinecone_api_key=None, llm_api_key=None, api_token=None, app_password=None,
+        database_url=None, pinecone_api_key=None, llm_api_key=None, api_token=None,
     )
     base.update(overrides)
     return Settings(_env_file=None, **base)
@@ -67,3 +70,25 @@ def services(settings: Settings, mock_llm: MockProvider) -> AppServices:
 def live_env_available() -> bool:
     return all(os.environ.get(k) for k in (
         "EVIDENCERAG_DATABASE_URL", "EVIDENCERAG_PINECONE_API_KEY", "EVIDENCERAG_LLM_API_KEY"))
+
+
+TEST_PASSWORD = "correct horse battery"
+
+
+def sign_up(client: TestClient, username: str, password: str = TEST_PASSWORD) -> str:
+    """Create an account through the API and make ``client`` send its session token from now on."""
+    response = client.post("/api/auth/register", json={"username": username, "password": password})
+    assert response.status_code == 201, response.text
+    token = response.json()["token"]
+    client.headers["x-evidencerag-session"] = token
+    return token
+
+
+@contextmanager
+def api_client(services: AppServices, username: str = "alice") -> Iterator[TestClient]:
+    """A TestClient over in-memory services, already signed in as ``username``."""
+    from evidencerag.api.main import create_app
+
+    with TestClient(create_app(services=services)) as client:
+        sign_up(client, username)
+        yield client

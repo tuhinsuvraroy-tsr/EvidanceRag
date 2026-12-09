@@ -6,6 +6,8 @@
 * Connects through Neon's pooled endpoint (PgBouncer, transaction mode), so prepared statements are
   disabled. Autocommit avoids BEGIN/COMMIT round trips for single statements; multi-statement writes
   use explicit ``conn.transaction()`` blocks.
+* Accounts (users, sessions, conversations, messages) live in the same schema; see ``accounts.py``.
+  Every document has an ``owner_id``; a file's SHA-256 is unique per owner, not globally.
 * Neon's free compute scales to zero after 5 idle minutes and wakes on the next query. The pool keeps
   no connections while idle and validates each connection before use, so a suspended compute never
   surfaces as an error.
@@ -36,11 +38,46 @@ log = logging.getLogger(__name__)
 _DDL = """
 CREATE SCHEMA IF NOT EXISTS evidencerag;
 
+CREATE TABLE IF NOT EXISTS evidencerag.users (
+    user_id       text PRIMARY KEY,
+    username      text NOT NULL UNIQUE,
+    password_hash text NOT NULL,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    last_login_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS evidencerag.sessions (
+    token_hash text PRIMARY KEY,
+    user_id    text NOT NULL REFERENCES evidencerag.users (user_id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON evidencerag.sessions (user_id);
+
+CREATE TABLE IF NOT EXISTS evidencerag.conversations (
+    conv_id    text PRIMARY KEY,
+    user_id    text NOT NULL REFERENCES evidencerag.users (user_id) ON DELETE CASCADE,
+    title      text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS conversations_user_idx ON evidencerag.conversations (user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS evidencerag.messages (
+    message_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    conv_id    text NOT NULL REFERENCES evidencerag.conversations (conv_id) ON DELETE CASCADE,
+    question   text NOT NULL,
+    result     jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS messages_conv_idx ON evidencerag.messages (conv_id, message_id);
+
 CREATE TABLE IF NOT EXISTS evidencerag.documents (
     doc_id                text PRIMARY KEY,
     collection            text NOT NULL,
+    owner_id              text REFERENCES evidencerag.users (user_id),
     filename              text NOT NULL,
-    sha256                text NOT NULL UNIQUE,
+    sha256                text NOT NULL,
     size_bytes            bigint NOT NULL,
     page_count            integer,
     title                 text,
@@ -58,6 +95,12 @@ CREATE TABLE IF NOT EXISTS evidencerag.documents (
     updated_at            timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS documents_collection_idx ON evidencerag.documents (collection);
+
+-- Migration for databases created before user accounts existed (all statements are idempotent).
+ALTER TABLE evidencerag.documents ADD COLUMN IF NOT EXISTS owner_id text REFERENCES evidencerag.users (user_id);
+ALTER TABLE evidencerag.documents DROP CONSTRAINT IF EXISTS documents_sha256_key;
+CREATE UNIQUE INDEX IF NOT EXISTS documents_owner_sha_idx ON evidencerag.documents (coalesce(owner_id, ''), sha256);
+CREATE INDEX IF NOT EXISTS documents_owner_idx ON evidencerag.documents (owner_id, collection);
 
 CREATE TABLE IF NOT EXISTS evidencerag.files (
     doc_id text PRIMARY KEY REFERENCES evidencerag.documents (doc_id) ON DELETE CASCADE,
@@ -96,6 +139,10 @@ ALTER TABLE evidencerag.documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE evidencerag.files     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE evidencerag.pages     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE evidencerag.chunks    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE evidencerag.users         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE evidencerag.sessions      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE evidencerag.conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE evidencerag.messages      ENABLE ROW LEVEL SECURITY;
 """
 
 _UPDATABLE = {
@@ -113,6 +160,11 @@ _UPDATABLE = {
     "author",
 }
 _JSON_FIELDS = {"warnings", "chunk_config", "timings"}
+_DOC_SELECT = (
+    "SELECT doc_id, collection, owner_id, filename, sha256, size_bytes, page_count, title, author, status, "
+    "error_code, error_message, warnings, n_chunks, text_chars, chunk_config, "
+    "embedding_fingerprint, timings, created_at, updated_at FROM evidencerag.documents "
+)
 
 
 def _to_record(row: dict) -> DocumentRecord:
@@ -141,6 +193,11 @@ class PostgresRepository:
     def close(self) -> None:
         self._pool.close()
 
+    def account_store(self):
+        from evidencerag.storage.accounts import PostgresAccountStore
+
+        return PostgresAccountStore(self._pool)
+
     def init_schema(self) -> None:
         with self._pool.connection() as conn:
             conn.execute(_DDL)  # constant DDL, no user input
@@ -151,12 +208,13 @@ class PostgresRepository:
         with self._pool.connection() as conn, conn.transaction():
             conn.execute(
                 """INSERT INTO evidencerag.documents
-                    (doc_id, collection, filename, sha256, size_bytes, page_count, title, author, status,
-                     warnings, chunk_config, timings)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (doc_id, collection, owner_id, filename, sha256, size_bytes, page_count, title, author,
+                     status, warnings, chunk_config, timings)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     record.doc_id,
                     record.collection,
+                    record.owner_id,
                     record.filename,
                     record.sha256,
                     record.size_bytes,
@@ -173,48 +231,32 @@ class PostgresRepository:
 
     def get_document(self, doc_id: str) -> DocumentRecord | None:
         with self._pool.connection() as conn:
+            row = conn.execute(_DOC_SELECT + "WHERE doc_id=%s", (doc_id,)).fetchone()
+        return _to_record(row) if row else None
+
+    def find_by_sha(self, sha256: str, owner_id: str | None = None) -> DocumentRecord | None:
+        with self._pool.connection() as conn:
             row = conn.execute(
-                "SELECT doc_id, collection, filename, sha256, size_bytes, page_count, title, author, status, "
-                "error_code, error_message, warnings, n_chunks, text_chars, chunk_config, "
-                "embedding_fingerprint, timings, created_at, updated_at "
-                "FROM evidencerag.documents WHERE doc_id=%s",
-                (doc_id,),
+                _DOC_SELECT + "WHERE sha256=%s AND owner_id IS NOT DISTINCT FROM %s", (sha256, owner_id)
             ).fetchone()
         return _to_record(row) if row else None
 
-    def find_by_sha(self, sha256: str) -> DocumentRecord | None:
+    def list_documents(self, collection: str | None = None, owner_id: str | None = None) -> list[DocumentRecord]:
         with self._pool.connection() as conn:
-            row = conn.execute(
-                "SELECT doc_id, collection, filename, sha256, size_bytes, page_count, title, author, status, "
-                "error_code, error_message, warnings, n_chunks, text_chars, chunk_config, "
-                "embedding_fingerprint, timings, created_at, updated_at "
-                "FROM evidencerag.documents WHERE sha256=%s",
-                (sha256,),
-            ).fetchone()
-        return _to_record(row) if row else None
-
-    def list_documents(self, collection: str | None = None) -> list[DocumentRecord]:
-        with self._pool.connection() as conn:
-            if collection is None:
-                rows = conn.execute(
-                    "SELECT doc_id, collection, filename, sha256, size_bytes, page_count, title, author, status, "
-                    "error_code, error_message, warnings, n_chunks, text_chars, chunk_config, "
-                    "embedding_fingerprint, timings, created_at, updated_at "
-                    "FROM evidencerag.documents ORDER BY created_at DESC"
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT doc_id, collection, filename, sha256, size_bytes, page_count, title, author, status, "
-                    "error_code, error_message, warnings, n_chunks, text_chars, chunk_config, "
-                    "embedding_fingerprint, timings, created_at, updated_at "
-                    "FROM evidencerag.documents WHERE collection=%s ORDER BY created_at DESC",
-                    (collection,),
-                ).fetchall()
+            rows = conn.execute(
+                _DOC_SELECT
+                + "WHERE (%(collection)s::text IS NULL OR collection = %(collection)s::text) "
+                "AND (%(owner)s::text IS NULL OR owner_id = %(owner)s::text) ORDER BY created_at DESC",
+                {"collection": collection, "owner": owner_id},
+            ).fetchall()
         return [_to_record(r) for r in rows]
 
-    def count_documents(self) -> int:
+    def count_documents(self, owner_id: str | None = None) -> int:
         with self._pool.connection() as conn:
-            return conn.execute("SELECT count(*) AS n FROM evidencerag.documents").fetchone()["n"]
+            return conn.execute(
+                "SELECT count(*) AS n FROM evidencerag.documents WHERE (%(owner)s::text IS NULL OR owner_id = %(owner)s::text)",
+                {"owner": owner_id},
+            ).fetchone()["n"]
 
     def update_document(self, doc_id: str, **fields) -> None:
         unknown = set(fields) - _UPDATABLE
@@ -302,7 +344,9 @@ class PostgresRepository:
             ).fetchall()
         return {r["chunk_id"]: ChunkRecord(**r) for r in rows}
 
-    def list_chunks(self, *, doc_ids: list[str] | None = None, collection: str | None = None) -> list[ChunkRecord]:
+    def list_chunks(
+        self, *, doc_ids: list[str] | None = None, collection: str | None = None, owner_id: str | None = None
+    ) -> list[ChunkRecord]:
         with self._pool.connection() as conn:
             rows = conn.execute(
                 """SELECT c.chunk_id, c.doc_id, c.ordinal, c.char_start, c.char_end, c.page_start, c.page_end,
@@ -311,8 +355,10 @@ class PostgresRepository:
                    WHERE d.status = 'ready'
                      AND (%(doc_ids)s::text[] IS NULL OR c.doc_id = ANY(%(doc_ids)s::text[]))
                      AND (%(collection)s::text IS NULL OR d.collection = %(collection)s::text)
+                     AND (%(owner)s::text IS NULL OR d.owner_id = %(owner)s::text)
                    ORDER BY c.doc_id, c.ordinal""",
-                {"doc_ids": list(doc_ids) if doc_ids is not None else None, "collection": collection},
+                {"doc_ids": list(doc_ids) if doc_ids is not None else None, "collection": collection,
+                 "owner": owner_id},
             ).fetchall()
         return [ChunkRecord(**r) for r in rows]
 
@@ -343,21 +389,34 @@ class PostgresRepository:
         with self._pool.connection() as conn:
             conn.execute("DELETE FROM evidencerag.documents WHERE doc_id=%s", (doc_id,))  # cascades
 
-    def list_collections(self) -> dict[str, int]:
+    def list_collections(self, owner_id: str | None = None) -> dict[str, int]:
         with self._pool.connection() as conn:
             rows = conn.execute(
-                "SELECT collection, count(*) AS n FROM evidencerag.documents GROUP BY collection ORDER BY collection"
+                "SELECT collection, count(*) AS n FROM evidencerag.documents "
+                "WHERE (%(owner)s::text IS NULL OR owner_id = %(owner)s::text) GROUP BY collection ORDER BY collection",
+                {"owner": owner_id},
             ).fetchall()
         return {r["collection"]: r["n"] for r in rows}
 
+    def assign_unowned(self, owner_id: str) -> int:
+        """Give documents uploaded before accounts existed to ``owner_id`` (skips files they already have)."""
+        with self._pool.connection() as conn:
+            return conn.execute(
+                """UPDATE evidencerag.documents d SET owner_id = %(owner)s, updated_at = now()
+                   WHERE d.owner_id IS NULL AND NOT EXISTS (
+                       SELECT 1 FROM evidencerag.documents x WHERE x.owner_id = %(owner)s AND x.sha256 = d.sha256)""",
+                {"owner": owner_id},
+            ).rowcount
+
     def total_stored_bytes(self) -> int:
-        """Approximate bytes this app stores: original PDFs + page text + chunk text + embeddings."""
+        """Approximate bytes this app stores: original PDFs + page text + chunks + embeddings + chat history."""
         with self._pool.connection() as conn:
             row = conn.execute(
                 """SELECT
                      (SELECT coalesce(sum(octet_length(pdf)), 0) FROM evidencerag.files)
                    + (SELECT coalesce(sum(octet_length(text)), 0) FROM evidencerag.pages)
                    + (SELECT coalesce(sum(octet_length(text) + octet_length(embedding)), 0) FROM evidencerag.chunks)
+                   + (SELECT coalesce(sum(pg_column_size(result)), 0) FROM evidencerag.messages)
                    AS n"""
             ).fetchone()
         return int(row["n"])

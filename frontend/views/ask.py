@@ -6,7 +6,8 @@ import api_client as api
 import streamlit as st
 import ui
 
-ui.header("Ask your documents", "Answers are generated only from retrieved passages. Every sentence cites its evidence.")
+ui.header("Ask your documents", "Answers are generated only from retrieved passages. Every sentence cites its evidence. "
+          "Your chats are saved to your account.")
 
 
 @st.dialog("Source page", width="large")
@@ -26,6 +27,71 @@ def show_page(doc_id: str, filename: str, page: int, passage: str) -> None:
         st.markdown(f'<div class="er-passage">{ui.esc(passage)}</div>', unsafe_allow_html=True)
 
 
+# ----------------------------------------------------------------------------- chats (saved per account)
+
+
+def start_new_chat() -> None:
+    st.session_state.conv_id = None
+    st.session_state.current = None
+
+
+def open_chat(conv_id: str) -> None:
+    st.session_state.conv_id = conv_id
+    st.session_state.current = None  # show the chat's latest answer
+
+
+@st.dialog("Delete chat")
+def confirm_delete_chat(conv: dict) -> None:
+    st.markdown(f"Delete the chat **{ui.esc(conv['title'])}**?")
+    st.markdown("Its questions and answers are removed permanently. Your documents are not affected.")
+    left, right = st.columns(2)
+    if left.button("Cancel", use_container_width=True):
+        st.rerun()
+    if right.button("Delete chat", type="primary", use_container_width=True):
+        try:
+            api.delete_conversation(conv["conv_id"])
+            start_new_chat()
+        except api.ApiError as exc:
+            st.session_state.chat_error = str(exc)
+        st.rerun()
+
+
+try:
+    chats = api.conversations()
+except api.ApiError as exc:
+    ui.show_api_error(exc)
+    chats = []
+
+conv_id = st.session_state.get("conv_id")
+active_chat = next((c for c in chats if c["conv_id"] == conv_id), None)
+messages: list[dict] = []
+if conv_id and active_chat is None:
+    start_new_chat()  # the chat was deleted (or belongs to an earlier sign-in)
+    conv_id = None
+elif conv_id:
+    try:
+        messages = api.conversation(conv_id)["messages"]
+    except api.ApiError as exc:
+        ui.show_api_error(exc)
+if messages and st.session_state.get("current") is None:
+    st.session_state.current = {**messages[-1]["result"], "message_id": messages[-1]["message_id"]}
+
+with st.sidebar:
+    st.markdown("#### Your chats")
+    st.button("New chat", on_click=start_new_chat, use_container_width=True, type="primary" if conv_id else "secondary")
+    if not chats:
+        st.caption("Your questions and answers are saved here, so you can come back to them after signing in again.")
+    for chat in chats:
+        title = chat["title"] if len(chat["title"]) <= 42 else chat["title"][:41] + "…"
+        st.button(title, key=f"chat-{chat['conv_id']}", on_click=open_chat, args=(chat["conv_id"],),
+                  use_container_width=True, disabled=chat["conv_id"] == conv_id,
+                  help=f"{chat['n_messages']} question(s) · last used {chat['updated_at'][:16].replace('T', ' ')} UTC")
+    if active_chat and st.button("Delete this chat…", use_container_width=True):
+        confirm_delete_chat(active_chat)
+
+if msg := st.session_state.pop("chat_error", None):
+    st.error(msg, icon=":material/error:")
+
 # ----------------------------------------------------------------------------- scope controls
 
 try:
@@ -34,31 +100,32 @@ except api.ApiError as exc:
     ui.show_api_error(exc)
     st.stop()
 
+submitted = False
 if not collections:
-    st.info("No documents yet. Upload PDFs on the **Documents** page to start asking questions.",)
+    st.info("No documents yet. Upload PDFs on the **Documents** page to start asking questions.")
     st.page_link("views/documents.py", label="Go to Documents", icon=":material/arrow_forward:")
-    st.stop()
+else:
+    scope_col, docs_col, settings_col = st.columns([1.1, 2.6, 0.8], vertical_alignment="bottom")
+    with scope_col:
+        names = sorted(collections)
+        collection = st.selectbox("Collection", names, index=names.index("default") if "default" in names else 0,
+                                  help="Questions are answered only from documents in this collection.")
+    ready_docs = [d for d in api.documents(collection) if d["status"] == "ready"]
+    with docs_col:
+        labels = {d["doc_id"]: d["filename"] for d in ready_docs}
+        chosen = st.multiselect("Limit to documents (optional)", list(labels), format_func=labels.get,
+                                placeholder=f"All {len(ready_docs)} ready document(s)")
+    with settings_col, st.popover("Retrieval", use_container_width=True):
+        mode = st.radio("Retrieval method", ["dense", "hybrid", "bm25"], horizontal=False,
+                        format_func={"dense": "Dense (semantic)", "hybrid": "Hybrid (dense + BM25)",
+                                     "bm25": "BM25 (keywords)"}.get)
+        top_k = st.slider("Passages given to the model", 2, 12, 6)
 
-scope_col, docs_col, settings_col = st.columns([1.1, 2.6, 0.8], vertical_alignment="bottom")
-with scope_col:
-    names = sorted(collections)
-    collection = st.selectbox("Collection", names, index=names.index("default") if "default" in names else 0,
-                              help="Questions are answered only from documents in this collection.")
-ready_docs = [d for d in api.documents(collection) if d["status"] == "ready"]
-with docs_col:
-    labels = {d["doc_id"]: d["filename"] for d in ready_docs}
-    chosen = st.multiselect("Limit to documents (optional)", list(labels), format_func=labels.get,
-                            placeholder=f"All {len(ready_docs)} ready document(s)")
-with settings_col, st.popover("Retrieval", use_container_width=True):
-    mode = st.radio("Retrieval method", ["dense", "hybrid", "bm25"], horizontal=False,
-                    format_func={"dense": "Dense (semantic)", "hybrid": "Hybrid (dense + BM25)",
-                                 "bm25": "BM25 (keywords)"}.get)
-    top_k = st.slider("Passages given to the model", 2, 12, 6)
-
-with st.form("ask", clear_on_submit=False, border=False):
-    question = st.text_area("Your question", height=90, max_chars=2000,
-                            placeholder="e.g. Which dataset was used for evaluation, and what were the results?")
-    submitted = st.form_submit_button("Ask", type="primary")
+    with st.form("ask", clear_on_submit=False, border=False):
+        question = st.text_area("Your question", height=90, max_chars=2000,
+                                placeholder="e.g. Which dataset was used for evaluation, and what were the results?")
+        label = "Ask in this chat" if conv_id else "Ask (starts a new chat)"
+        submitted = st.form_submit_button(label, type="primary")
 
 if submitted:
     if not question.strip():
@@ -68,18 +135,33 @@ if submitted:
     else:
         with st.spinner("Retrieving evidence and drafting an answer…"):
             try:
-                result = api.ask(question.strip(), collection, chosen or None, top_k, mode)
-                st.session_state.setdefault("history", []).insert(0, result)
+                result = api.ask(question.strip(), collection, chosen or None, top_k, mode, conversation_id=conv_id)
+                st.session_state.conv_id = result["conversation_id"]
                 st.session_state.current = result
+                st.rerun()  # refresh the chat list and this chat's questions
             except api.ApiError as exc:
                 ui.show_api_error(exc)
 
 result = st.session_state.get("current")
 if not result:
     st.markdown('<div class="er-note">Tip: ask about methods, datasets, results, limitations, or compare papers. '
-                'If the documents do not contain the answer, EvidenceRAG says so instead of guessing.</div>',
-                unsafe_allow_html=True)
+                'If the documents do not contain the answer, EvidenceRAG says so instead of guessing. '
+                'Earlier chats are listed in the sidebar.</div>', unsafe_allow_html=True)
     st.stop()
+
+if len(messages) > 1:
+    with st.expander(f"Questions in this chat ({len(messages)})"):
+        for m in messages:
+            past = m["result"]
+            showing = m["message_id"] == result.get("message_id")
+            label, tone = ui.STATUS_LABELS.get(past["status"], (past["status"], "info"))
+            cols = st.columns([5, 1.4, 0.8], vertical_alignment="center")
+            cols[0].markdown(ui.esc(m["question"]) + (" <span class='er-meta'>· shown below</span>" if showing else ""),
+                             unsafe_allow_html=True)
+            cols[1].markdown(ui.badge(label, tone), unsafe_allow_html=True)
+            if not showing and cols[2].button("Show", key=f"msg-{m['message_id']}"):
+                st.session_state.current = {**past, "message_id": m["message_id"]}
+                st.rerun()
 
 # ----------------------------------------------------------------------------- answer + evidence
 
@@ -154,15 +236,3 @@ with evidence_col:
                 st.markdown(f'<div class="er-passage">{ui.esc(chunk["text"])}</div>', unsafe_allow_html=True)
             if st.button("View source page", key=f"page-{chunk['chunk_id']}"):
                 show_page(chunk["doc_id"], chunk["filename"], chunk["page_start"], chunk["text"])
-
-history = st.session_state.get("history", [])
-if len(history) > 1:
-    with st.expander(f"Earlier questions this session ({len(history) - 1})"):
-        for i, past in enumerate(history[1:], start=1):
-            label, tone = ui.STATUS_LABELS.get(past["status"], (past["status"], "info"))
-            cols = st.columns([5, 1.4, 0.8], vertical_alignment="center")
-            cols[0].markdown(ui.esc(past["question"]))
-            cols[1].markdown(ui.badge(label, tone), unsafe_allow_html=True)
-            if cols[2].button("Show", key=f"hist-{i}"):
-                st.session_state.current = past
-                st.rerun()

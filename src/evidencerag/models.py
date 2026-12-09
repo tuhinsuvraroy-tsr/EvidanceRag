@@ -81,6 +81,7 @@ class ChunkDraft(BaseModel):
 class DocumentRecord(BaseModel):
     doc_id: str
     collection: str
+    owner_id: str | None = None  # user who uploaded it; None only for CLI/evaluation documents
     filename: str
     sha256: str
     size_bytes: int
@@ -127,6 +128,31 @@ class ChunkRecord(BaseModel):
     text: str
     n_tokens: int
     section: str | None = None
+
+
+# --------------------------------------------------------------------------- accounts / chats
+
+
+class User(BaseModel):
+    user_id: str
+    username: str
+    created_at: str
+
+
+class Conversation(BaseModel):
+    conv_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    n_messages: int = 0
+
+
+class ChatMessage(BaseModel):
+    message_id: int
+    conv_id: str
+    question: str
+    result: dict  # the full AnswerResult as returned by /api/ask (answer, citations, evidence)
+    created_at: str
 
 
 # --------------------------------------------------------------------------- retrieval

@@ -6,6 +6,7 @@
   evidencerag rebuild-index   re-upsert every ready document's vectors from stored embeddings
   evidencerag ingest FILE.pdf [--collection NAME]
   evidencerag ask "question" [--collection NAME]
+  evidencerag claim-documents USERNAME   give documents uploaded before accounts existed to a user
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from evidencerag.config import get_settings
 from evidencerag.logging_setup import configure_logging
+from evidencerag.services.accounts import normalize_username
 from evidencerag.services.container import build_services
 
 
@@ -33,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("ask")
     p.add_argument("question")
     p.add_argument("--collection", default="default")
+    p = sub.add_parser("claim-documents")
+    p.add_argument("username")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -62,6 +66,12 @@ def main(argv: list[str] | None = None) -> int:
             for e in result.evidence:
                 if e.cited:
                     print(f"  {e.label}: {e.chunk.filename} p.{e.chunk.page_start}-{e.chunk.page_end}")
+        elif args.command == "claim-documents":
+            found = services.repo.account_store().get_credentials(normalize_username(args.username))
+            if found is None:
+                print(f"No account named {args.username!r}. Create it in the app first.")
+                return 1
+            print(f"Assigned {services.documents.claim_unowned(found[0].user_id)} document(s) to {found[0].username}.")
     finally:
         services.close()
     return 0
