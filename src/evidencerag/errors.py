@@ -58,6 +58,13 @@ class NotFound(EvidenceRAGError):
     http_status = 404
 
 
+class ServiceUnavailable(EvidenceRAGError):
+    """The API is running but its services could not start (missing setting, unreachable dependency)."""
+
+    code = "service_unavailable"
+    http_status = 503
+
+
 class ConfigurationError(EvidenceRAGError):
     code = "configuration_error"
     http_status = 500

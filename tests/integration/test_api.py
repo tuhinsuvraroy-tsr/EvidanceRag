@@ -114,3 +114,16 @@ def test_auto_retrieval_reports_the_chosen_method_and_model(client):
     assert plain["generation"]["model"] and plain["generation"]["fallback_used"] is False
     explicit = client.post("/api/retrieve", json={"question": "epochs", "mode": "bm25"}).json()
     assert explicit["mode"] == "bm25" and explicit["mode_reason"] is None
+
+
+def test_missing_setting_keeps_the_site_up_with_a_clear_503():
+    from tests.conftest import offline_settings
+
+    settings = offline_settings(embedding_backend="openrouter", openrouter_api_key=None)
+    with TestClient(create_app(settings=settings)) as c:
+        health = c.get("/api/health").json()
+        assert health["status"] == "degraded" and "EVIDENCERAG_OPENROUTER_API_KEY" in health["problem"]
+        assert c.get("/api/auth/options").status_code == 200  # the sign-in page still renders
+        response = c.post("/api/auth/login", json={"login": "a", "password": "b"})
+        assert response.status_code == 503 and response.json()["error"]["code"] == "service_unavailable"
+        assert "EVIDENCERAG_OPENROUTER_API_KEY" in response.json()["error"]["message"]

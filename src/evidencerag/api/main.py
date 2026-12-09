@@ -34,7 +34,7 @@ from evidencerag.api.schemas import (
 )
 from evidencerag.api.security import SESSION_HEADER, RateLimiter, check_token, client_key
 from evidencerag.config import Settings, get_settings
-from evidencerag.errors import EvidenceRAGError, NotFound
+from evidencerag.errors import EvidenceRAGError, NotFound, ServiceUnavailable
 from evidencerag.logging_setup import configure_logging, request_id_var
 from evidencerag.models import Conversation, DocumentRecord, RetrievalResult, User
 from evidencerag.services.accounts import ConversationDetail, SignedIn, normalize_login
@@ -51,23 +51,47 @@ RESULTS_DIR = Path("evaluation/results")
 def create_app(services: AppServices | None = None, settings: Settings | None = None) -> FastAPI:
     settings = settings or (services.settings if services else get_settings())
     configure_logging(settings.log_level)
-    state: dict = {"services": services, "consistency": None, "processing_lock": threading.Lock()}
+    state: dict = {"services": services, "consistency": None, "processing_lock": threading.Lock(),
+                   "startup_error": None, "last_attempt": 0.0, "start_lock": threading.Lock()}
     ask_limiter = RateLimiter(limit=20, window_s=60)
     upload_limiter = RateLimiter(limit=10, window_s=300)
     auth_limiter = RateLimiter(limit=10, window_s=300)  # sign-in / sign-up attempts per client
     login_limiter = RateLimiter(limit=10, window_s=300)  # sign-in attempts per username (password guessing)
 
-    @asynccontextmanager
-    async def lifespan(app: FastAPI):
-        if state["services"] is None:
-            state["services"] = build_services(settings)
+    def start_services() -> AppServices | None:
+        """Build the services; on failure keep the API up and report the problem instead of exiting.
+
+        A crash here would take the whole site down (the container stops, the host shows 502). Instead every
+        data endpoint answers 503 with the reason, and the build is retried at most every 30 s (e.g. once a
+        sleeping database wakes up or a missing setting is added and the service restarted).
+        """
+        with state["start_lock"]:
+            if state["services"] is not None:
+                return state["services"]
+            if time.monotonic() - state["last_attempt"] < 30 and state["last_attempt"]:
+                return None
+            state["last_attempt"] = time.monotonic()
+            try:
+                services = build_services(settings)
+            except Exception as exc:  # noqa: BLE001 - reported to the user and the log, never re-raised
+                message = exc.message if isinstance(exc, EvidenceRAGError) else f"{type(exc).__name__}"
+                state["startup_error"] = message
+                log.error("Services could not start: %s (API stays up and answers 503)", message)
+                return None
+            state["services"], state["startup_error"] = services, None
         try:
-            state["consistency"] = state["services"].documents.reconcile(startup=True)
+            state["consistency"] = services.documents.reconcile(startup=True)
             log.info("Start-up consistency check: %s", state["consistency"].model_dump(exclude={"checked_at"}))
         except Exception:
             log.exception("Start-up consistency check failed")
+        return services
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        start_services()
         yield
-        state["services"].close()
+        if state["services"] is not None:
+            state["services"].close()
 
     app = FastAPI(
         title="EvidenceRAG API",
@@ -77,7 +101,13 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
     )
 
     def svc() -> AppServices:
-        return state["services"]
+        services = state["services"] or start_services()
+        if services is None:
+            raise ServiceUnavailable(
+                f"The server is not fully started: {state['startup_error'] or 'services unavailable'}. "
+                "The site owner needs to fix this; please try again later."
+            )
+        return services
 
     token = settings.api_token.get_secret_value() if settings.api_token else None
 
@@ -145,6 +175,8 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
 
     @app.get("/api/health")
     def health() -> dict:
+        if state["services"] is None:
+            return {"status": "degraded", "version": __version__, "problem": state["startup_error"]}
         return {"status": "ok", "version": __version__}
 
     # ------------------------------------------------------------------ accounts
