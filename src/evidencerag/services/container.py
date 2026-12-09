@@ -85,7 +85,15 @@ def build_services(
         else:
             from evidencerag.storage.postgres import PostgresRepository
 
-            repo = PostgresRepository(_secret(settings.database_url))
+            url = _secret(settings.database_url)
+            if not url.startswith(("postgresql://", "postgres://")):
+                # Never echo the value: it contains the database password.
+                raise ConfigurationError(
+                    "EVIDENCERAG_DATABASE_URL must be a connection string starting with postgresql:// "
+                    "(Neon → Connect → pooled connection). The value is not shown because it contains a password.",
+                    code="invalid_database_url",
+                )
+            repo = PostgresRepository(url)
     repo.init_schema()
 
     embedder = embedder or create_embedder(settings)

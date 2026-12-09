@@ -147,3 +147,26 @@ def test_database_outage_returns_clear_503(services, monkeypatch):
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "database_unavailable"
     assert "retry" in response.json()["error"]["message"]
+
+
+def test_secrets_pasted_with_quotes_are_cleaned():
+    s = offline_settings(database_url='  "postgresql://u:pw@host/db?sslmode=require&x=1"  ', llm_api_key="'k-123'")
+    assert s.database_url.get_secret_value() == "postgresql://u:pw@host/db?sslmode=require&x=1"
+    assert s.llm_api_key.get_secret_value() == "k-123"
+
+
+def test_invalid_database_url_fails_without_echoing_it():
+    from evidencerag.errors import ConfigurationError
+
+    settings = offline_settings(metadata_backend="postgres", database_url="neondb_owner:hunter2@host/db")
+    with pytest.raises(ConfigurationError) as exc:
+        build_services(settings)
+    assert exc.value.code == "invalid_database_url" and "hunter2" not in exc.value.message
+
+
+def test_logs_redact_connection_strings():
+    from evidencerag.logging_setup import redact
+
+    line = 'error connecting: invalid connection option ""postgresql://user:hunter2@ep-x.neon.tech/db?sslmode=require"'
+    assert "hunter2" not in redact(line) and "postgresql://<redacted>" in redact(line)
+    assert "hunter2" not in redact("host=x password=hunter2 dbname=y")

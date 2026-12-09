@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ChunkStrategy = Literal["fixed_tokens", "sentence"]
@@ -134,6 +134,17 @@ class Settings(BaseSettings):
             dim=self.embedding_dim,
             batch_size=self.embedding_batch_size,
         )
+
+    @field_validator("database_url", "pinecone_api_key", "llm_api_key", "api_token", "signup_code", mode="before")
+    @classmethod
+    def _strip_quotes(cls, value):
+        # Dashboards store values literally: a value pasted with the quotes from a .env file would
+        # otherwise include them (a quoted database URL is rejected by the driver).
+        if isinstance(value, str):
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1].strip()
+        return value
 
     @property
     def max_upload_bytes(self) -> int:
