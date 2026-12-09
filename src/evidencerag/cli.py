@@ -6,7 +6,7 @@
   evidencerag rebuild-index   re-upsert every ready document's vectors from stored embeddings
   evidencerag ingest FILE.pdf [--collection NAME]
   evidencerag ask "question" [--collection NAME]
-  evidencerag claim-documents USERNAME   give documents uploaded before accounts existed to a user
+  evidencerag claim-documents USERNAME_OR_EMAIL   give documents uploaded before accounts existed to a user
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 
 from evidencerag.config import get_settings
 from evidencerag.logging_setup import configure_logging
-from evidencerag.services.accounts import normalize_username
+from evidencerag.services.accounts import normalize_login
 from evidencerag.services.container import build_services
 
 
@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
                 if e.cited:
                     print(f"  {e.label}: {e.chunk.filename} p.{e.chunk.page_start}-{e.chunk.page_end}")
         elif args.command == "claim-documents":
-            found = services.repo.account_store().get_credentials(normalize_username(args.username))
+            found = services.repo.account_store().get_credentials(normalize_login(args.username))
             if found is None:
                 print(f"No account named {args.username!r}. Create it in the app first.")
                 return 1

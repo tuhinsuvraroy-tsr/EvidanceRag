@@ -5,7 +5,9 @@ Security choices (see SECURITY notes in the README):
   Hash parameters are stored with each hash so they can be raised later without breaking old accounts.
 * Sign-in returns a random 256-bit session token. Only its SHA-256 is stored, so a database leak does
   not expose usable tokens. Tokens expire after ``session_ttl_hours``; signing out deletes them.
-* Wrong username and wrong password produce the same error, and an unknown username still costs one
+* Users sign up with a username, an e-mail address and a password, and sign in with either the username or
+  the e-mail address. E-mail addresses are stored lower-cased and never logged.
+* Wrong username/e-mail and wrong password produce the same error, and an unknown username still costs one
   hash computation, so responses do not reveal which usernames exist.
 """
 
@@ -29,6 +31,9 @@ from evidencerag.storage.accounts import AccountStore
 log = logging.getLogger(__name__)
 
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
+# Pragmatic check (one @, a dot in the domain, no spaces); deliverability is not verified.
+EMAIL_RE = re.compile(r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{1,63})+$")
+MAX_EMAIL = 254
 MIN_PASSWORD, MAX_PASSWORD = 8, 128
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1  # ~16 MiB per hash
 _MAXMEM = 64 * 1024 * 1024
@@ -66,6 +71,11 @@ def normalize_username(username: str) -> str:
     return (username or "").strip().lower()
 
 
+def normalize_login(login: str) -> str:
+    """A username or an e-mail address, in the form it is stored (both are case-insensitive)."""
+    return (login or "").strip().lower()
+
+
 class SignedIn(BaseModel):
     token: str
     user: User
@@ -85,7 +95,7 @@ class AccountService:
 
     # ------------------------------------------------------------------ accounts
 
-    def register(self, username: str, password: str, signup_code: str | None = None) -> SignedIn:
+    def register(self, username: str, email: str, password: str, signup_code: str | None = None) -> SignedIn:
         if not self._settings.allow_signup:
             raise Forbidden("Creating new accounts is turned off on this deployment.", code="signup_disabled")
         expected = self._settings.signup_code
@@ -98,25 +108,33 @@ class AccountService:
             raise ValidationError(
                 "Usernames are 3–32 characters: lowercase letters, digits, '.', '-' or '_', "
                 "starting with a letter or digit.", code="invalid_username")
+        email = normalize_login(email)
+        if len(email) > MAX_EMAIL or not EMAIL_RE.match(email):
+            raise ValidationError("Please enter a valid e-mail address.", code="invalid_email")
         if not MIN_PASSWORD <= len(password or "") <= MAX_PASSWORD:
             raise ValidationError(f"Passwords must be {MIN_PASSWORD}–{MAX_PASSWORD} characters long.",
                                   code="invalid_password")
         if self._store.count_users() >= self._settings.max_users:
             raise Forbidden("This deployment has reached its account limit.", code="user_limit")
-        user = self._store.create_user(secrets.token_hex(8), username, hash_password(password))
-        if user is None:
+        if self._store.username_exists(username):
             raise Conflict("That username is already taken.", code="username_taken")
+        if self._store.email_exists(email):
+            raise Conflict("An account with this e-mail address already exists. Sign in instead.", code="email_taken")
+        user = self._store.create_user(secrets.token_hex(8), username, email, hash_password(password))
+        if user is None:  # lost a race with a simultaneous sign-up
+            raise Conflict("That username or e-mail address is already taken.", code="account_exists")
         log.info("Created account %s", user.user_id)
         return self._start_session(user)
 
-    def login(self, username: str, password: str) -> SignedIn:
-        found = self._store.get_credentials(normalize_username(username))
+    def login(self, login: str, password: str) -> SignedIn:
+        """Sign in with a username or e-mail address (``login``) and a password."""
+        found = self._store.get_credentials(normalize_login(login))
         if found is None:
             verify_password(password or "", self._dummy_hash)
-            raise Unauthorized("Incorrect username or password.", code="invalid_credentials")
+            raise Unauthorized("Incorrect e-mail/username or password.", code="invalid_credentials")
         user, stored = found
         if not verify_password(password or "", stored):
-            raise Unauthorized("Incorrect username or password.", code="invalid_credentials")
+            raise Unauthorized("Incorrect e-mail/username or password.", code="invalid_credentials")
         self._store.record_login(user.user_id)
         self._store.purge_expired_sessions()
         return self._start_session(user)

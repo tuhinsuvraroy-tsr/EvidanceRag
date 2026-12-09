@@ -56,10 +56,11 @@ def test_password_hashing_round_trip():
 
 
 def test_register_login_logout(app_client, services):
-    response = app_client.post("/api/auth/register", json={"username": " Alice ", "password": TEST_PASSWORD})
+    response = app_client.post("/api/auth/register",
+                               json={"username": " Alice ", "email": " Alice@Example.COM ", "password": TEST_PASSWORD})
     assert response.status_code == 201
     body = response.json()
-    assert body["user"]["username"] == "alice" and body["token"]
+    assert body["user"]["username"] == "alice" and body["user"]["email"] == "alice@example.com" and body["token"]
     # Only a hash of the session token and of the password is stored.
     store = services.accounts._store
     assert body["token"] not in store._sessions
@@ -70,25 +71,37 @@ def test_register_login_logout(app_client, services):
     assert app_client.get("/api/auth/me").status_code == 401
     assert app_client.get("/api/documents").json()["error"]["code"] == "session_expired"
 
-    login = app_client.post("/api/auth/login", json={"username": "ALICE", "password": TEST_PASSWORD})
-    assert login.status_code == 200
-    assert _as(app_client, login.json()["token"]).get("/api/auth/me").status_code == 200
+    # Sign in with either the username or the e-mail address (case-insensitive).
+    for login_name in ("ALICE", "alice@example.com", " Alice@Example.com "):
+        login = app_client.post("/api/auth/login", json={"login": login_name, "password": TEST_PASSWORD})
+        assert login.status_code == 200, login_name
+        assert _as(app_client, login.json()["token"]).get("/api/auth/me").json()["username"] == "alice"
 
 
 def test_bad_credentials_and_validation(app_client):
     sign_up(app_client, "alice")
-    wrong = app_client.post("/api/auth/login", json={"username": "alice", "password": "wrong password"})
-    unknown = app_client.post("/api/auth/login", json={"username": "nobody", "password": "wrong password"})
-    assert wrong.status_code == unknown.status_code == 401
-    assert wrong.json() == unknown.json()  # does not reveal which usernames exist
+    wrong = app_client.post("/api/auth/login", json={"login": "alice", "password": "wrong password"})
+    wrong_email = app_client.post("/api/auth/login", json={"login": "alice@example.com", "password": "wrong password"})
+    unknown = app_client.post("/api/auth/login", json={"login": "nobody@example.com", "password": "wrong password"})
+    assert wrong.status_code == wrong_email.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json() == wrong_email.json()  # does not reveal which accounts exist
 
-    def register(username, password=TEST_PASSWORD):
-        return app_client.post("/api/auth/register", json={"username": username, "password": password})
+    attempts = iter(range(100))
+
+    def register(username, email=None, password=TEST_PASSWORD):
+        # A fresh client id per attempt: these checks are about validation, not the sign-up rate limit.
+        return app_client.post("/api/auth/register",
+                               json={"username": username, "email": email or f"{username}@x.org", "password": password},
+                               headers={"x-evidencerag-client": f"t{next(attempts)}"})
 
     assert register("Alice").json()["error"]["code"] == "username_taken"
+    assert register("alice2", "ALICE@example.com").json()["error"]["code"] == "email_taken"
     assert register("ab").json()["error"]["code"] == "invalid_username"
     assert register("../root").json()["error"]["code"] == "invalid_username"
-    assert register("bob", "short").json()["error"]["code"] == "invalid_password"
+    assert register("bob", password="short").json()["error"]["code"] == "invalid_password"
+    for bad in ("bob", "bob@", "@x.org", "bob@x", "bob @x.org", "bob@x..org"):
+        assert register("bob", bad).json()["error"]["code"] == "invalid_email", bad
+    assert app_client.post("/api/auth/register", json={"username": "bob", "password": TEST_PASSWORD}).status_code == 422
 
 
 def test_expired_session_is_rejected(app_client, services):
@@ -103,22 +116,23 @@ def test_expired_session_is_rejected(app_client, services):
 def test_signup_controls(services):
     services.settings.signup_code = SecretStr("invite-123")
     with TestClient(create_app(services=services)) as c:
-        creds = {"username": "alice", "password": TEST_PASSWORD}
+        creds = {"username": "alice", "email": "alice@example.com", "password": TEST_PASSWORD}
         assert c.get("/api/auth/options").json() == {"signup_open": True, "signup_code_required": True}
         assert c.post("/api/auth/register", json=creds).json()["error"]["code"] == "invalid_signup_code"
         assert c.post("/api/auth/register", json={**creds, "signup_code": "invite-123"}).status_code == 201
         services.settings.max_users = 1
-        assert c.post("/api/auth/register", json={**creds, "username": "bob", "signup_code": "invite-123"}
-                      ).json()["error"]["code"] == "user_limit"
+        assert c.post("/api/auth/register", json={**creds, "username": "bob", "email": "bob@example.com",
+                                                  "signup_code": "invite-123"}).json()["error"]["code"] == "user_limit"
         services.settings.allow_signup = False
-        assert c.post("/api/auth/register", json={**creds, "username": "carol"}).json()["error"]["code"] == \
-            "signup_disabled"
-        assert c.post("/api/auth/login", json=creds).status_code == 200  # existing users can still sign in
+        assert c.post("/api/auth/register", json={**creds, "username": "carol", "email": "carol@example.com"}
+                      ).json()["error"]["code"] == "signup_disabled"
+        login = {"login": "alice@example.com", "password": TEST_PASSWORD}
+        assert c.post("/api/auth/login", json=login).status_code == 200  # existing users can still sign in
 
 
 def test_login_attempts_are_rate_limited(app_client):
     sign_up(app_client, "alice")
-    codes = [app_client.post("/api/auth/login", json={"username": "alice", "password": "nope-nope"},
+    codes = [app_client.post("/api/auth/login", json={"login": "alice", "password": "nope-nope"},
                              headers={"x-evidencerag-client": f"c{i}"}).status_code for i in range(12)]
     assert codes.count(429) == 2  # per-username limit holds even when the client id changes
 
@@ -191,7 +205,8 @@ def test_chats_are_saved_and_private(app_client):
 
     # Signing out and back in (a new session) shows the same chats with full answers.
     app_client.post("/api/auth/logout")
-    token = app_client.post("/api/auth/login", json={"username": "alice", "password": TEST_PASSWORD}).json()["token"]
+    token = app_client.post("/api/auth/login", json={"login": "alice@example.com", "password": TEST_PASSWORD}
+                            ).json()["token"]
     detail = _as(app_client, token).get(f"/api/conversations/{conv_id}").json()
     assert [m["question"] for m in detail["messages"]] == [QUESTION, "Which dataset was used?"]
     saved = detail["messages"][0]["result"]

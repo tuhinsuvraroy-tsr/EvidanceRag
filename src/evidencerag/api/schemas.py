@@ -23,12 +23,15 @@ class AskResponse(AnswerResult):
     message_id: int
 
 
-class Credentials(BaseModel):
-    username: str = Field(..., min_length=1, max_length=64)
+class LoginRequest(BaseModel):
+    login: str = Field(..., min_length=1, max_length=320, description="Username or e-mail address")
     password: str = Field(..., min_length=1, max_length=256)
 
 
-class RegisterRequest(Credentials):
+class RegisterRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    email: str = Field(..., min_length=1, max_length=320)
+    password: str = Field(..., min_length=1, max_length=256)
     signup_code: str | None = Field(None, max_length=256)
 
 

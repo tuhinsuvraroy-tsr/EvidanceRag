@@ -27,6 +27,21 @@ def show_page(doc_id: str, filename: str, page: int, passage: str) -> None:
         st.markdown(f'<div class="er-passage">{ui.esc(passage)}</div>', unsafe_allow_html=True)
 
 
+# ----------------------------------------------------------------------------- guests
+
+if api.signed_in_user() is None:
+    with st.form("ask-guest", border=False):
+        st.text_area("Your question", height=90, max_chars=2000,
+                     placeholder="e.g. Which dataset was used for evaluation, and what were the results?")
+        if st.form_submit_button("Ask", type="primary"):
+            st.session_state.guest_prompt_ask = True
+    if st.session_state.get("guest_prompt_ask"):
+        ui.sign_in_prompt("ask questions about your documents", then="ask", key="ask")
+    else:
+        st.markdown('<div class="er-note">Questions are answered from documents you upload to your account. '
+                    "Sign in or create a free account to start.</div>", unsafe_allow_html=True)
+    st.stop()
+
 # ----------------------------------------------------------------------------- chats (saved per account)
 
 

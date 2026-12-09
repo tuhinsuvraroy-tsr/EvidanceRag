@@ -7,8 +7,8 @@ EvidenceRAG is two things, kept architecturally separate:
 
 1. **A document-intelligence app** — upload PDFs, ask questions across one or many papers, get answers whose
    citations are *validated* against the evidence actually retrieved, and open the original page behind any citation.
-   Each user has an account: their documents and saved chats are private to them and still there next time they
-   sign in.
+   Visitors land on a public home page; to upload or ask they create an account (username, e-mail, password) and
+   sign in with their e-mail or username. Their documents and saved chats are private and still there next time.
 2. **A RAG evaluation framework** — reproducible experiments over chunking, embeddings, retrieval method and
    generation, with retrieval metrics (Recall/Precision/MRR/nDCG@k), abstention and citation metrics, bootstrap
    confidence intervals and paired comparisons.
@@ -70,9 +70,10 @@ retrieved text is treated as untrusted (prompt-injection markers neutralised, ru
 SQL is fully parameterised; the API listens on loopback behind a bearer token, with rate limits; logs never contain
 document text or questions; secrets live only in environment variables.
 
-**Accounts.** Users sign up with a username and password. Passwords are stored as salted scrypt hashes and session
-tokens only as SHA-256 hashes, so a leaked table cannot be used to sign in. Sign-in errors do not reveal whether a
-username exists, and attempts are rate-limited per client and per username. Every document and chat carries its
+**Accounts.** Users sign up with a username, an e-mail address and a password, and sign in with either the e-mail
+address or the username. Passwords are stored as salted scrypt hashes and session
+tokens only as SHA-256 hashes, so a leaked table cannot be used to sign in. Sign-in errors do not reveal whether an
+account exists, and attempts are rate-limited per client and per username. Every document and chat carries its
 owner: listing, page access, retrieval (dense, BM25 and hybrid) and chats are filtered to the signed-in user, and
 another user's document or chat id returns *not found*. Sign-up can be made invite-only (`EVIDENCERAG_SIGNUP_CODE`)
 or closed (`EVIDENCERAG_ALLOW_SIGNUP=false`).

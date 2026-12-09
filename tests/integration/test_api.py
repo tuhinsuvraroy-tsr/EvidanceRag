@@ -85,7 +85,7 @@ def test_token_required_when_configured(services):
     services.settings.api_token = SecretStr("s3cret-token")
     with TestClient(create_app(services=services)) as c:
         assert c.get("/api/health").status_code == 200  # health stays public
-        register = {"username": "alice", "password": TEST_PASSWORD}
+        register = {"username": "alice", "email": "alice@example.com", "password": TEST_PASSWORD}
         assert c.post("/api/auth/register", json=register).status_code == 401  # service token comes first
         bearer = {"Authorization": "Bearer s3cret-token"}
         session = c.post("/api/auth/register", json=register, headers=bearer).json()["token"]

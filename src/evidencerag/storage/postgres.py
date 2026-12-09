@@ -41,6 +41,7 @@ CREATE SCHEMA IF NOT EXISTS evidencerag;
 CREATE TABLE IF NOT EXISTS evidencerag.users (
     user_id       text PRIMARY KEY,
     username      text NOT NULL UNIQUE,
+    email         text,
     password_hash text NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now(),
     last_login_at timestamptz
@@ -52,6 +53,9 @@ CREATE TABLE IF NOT EXISTS evidencerag.sessions (
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL
 );
+ALTER TABLE evidencerag.users ADD COLUMN IF NOT EXISTS email text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_idx ON evidencerag.users (email);
+
 CREATE INDEX IF NOT EXISTS sessions_user_idx ON evidencerag.sessions (user_id);
 
 CREATE TABLE IF NOT EXISTS evidencerag.conversations (

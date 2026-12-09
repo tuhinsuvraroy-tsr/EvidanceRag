@@ -77,7 +77,8 @@ TEST_PASSWORD = "correct horse battery"
 
 def sign_up(client: TestClient, username: str, password: str = TEST_PASSWORD) -> str:
     """Create an account through the API and make ``client`` send its session token from now on."""
-    response = client.post("/api/auth/register", json={"username": username, "password": password})
+    body = {"username": username, "email": f"{username}@example.com", "password": password}
+    response = client.post("/api/auth/register", json=body)
     assert response.status_code == 201, response.text
     token = response.json()["token"]
     client.headers["x-evidencerag-session"] = token

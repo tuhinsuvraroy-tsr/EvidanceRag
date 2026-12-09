@@ -24,7 +24,7 @@ from psycopg_pool import PoolTimeout
 from evidencerag import __version__
 from evidencerag.api.schemas import (
     AskResponse,
-    Credentials,
+    LoginRequest,
     PageResponse,
     QueryRequest,
     RegisterRequest,
@@ -36,7 +36,7 @@ from evidencerag.config import Settings, get_settings
 from evidencerag.errors import EvidenceRAGError, NotFound
 from evidencerag.logging_setup import configure_logging, request_id_var
 from evidencerag.models import Conversation, DocumentRecord, RetrievalResult, User
-from evidencerag.services.accounts import ConversationDetail, SignedIn, normalize_username
+from evidencerag.services.accounts import ConversationDetail, SignedIn, normalize_login
 from evidencerag.services.container import AppServices, build_services
 from evidencerag.services.documents import ConsistencyReport
 
@@ -150,13 +150,13 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
     @app.post("/api/auth/register", status_code=201, dependencies=[Depends(auth)])
     def register(body: RegisterRequest, request: Request) -> SignedIn:
         auth_limiter.check(client_key(request))
-        return svc().accounts.register(body.username, body.password, body.signup_code)
+        return svc().accounts.register(body.username, body.email, body.password, body.signup_code)
 
     @app.post("/api/auth/login", dependencies=[Depends(auth)])
-    def login(body: Credentials, request: Request) -> SignedIn:
+    def login(body: LoginRequest, request: Request) -> SignedIn:
         auth_limiter.check(client_key(request))
-        login_limiter.check(f"user:{normalize_username(body.username)}")
-        return svc().accounts.login(body.username, body.password)
+        login_limiter.check(f"login:{normalize_login(body.login)}")
+        return svc().accounts.login(body.login, body.password)
 
     @app.post("/api/auth/logout", status_code=204, dependencies=[Depends(auth)])
     def logout(request: Request) -> Response:

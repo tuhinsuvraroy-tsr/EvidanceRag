@@ -39,6 +39,19 @@ if msg := st.session_state.pop("flash", None):
 if msg := st.session_state.pop("flash_error", None):
     st.error(msg, icon=":material/error:")
 
+if api.signed_in_user() is None:
+    with st.container(border=True):
+        st.markdown("#### Upload")
+        st.file_uploader("PDF files (up to 10 at a time, 20 MB each)", type=["pdf"], accept_multiple_files=True)
+        if st.button("Upload and process", type="primary"):
+            st.session_state.guest_prompt_upload = True
+    if st.session_state.get("guest_prompt_upload"):
+        ui.sign_in_prompt("upload documents", then="documents", key="upload")
+    else:
+        st.markdown('<div class="er-note">Uploaded documents are stored in your private account. '
+                    "Sign in or create a free account to upload.</div>", unsafe_allow_html=True)
+    st.stop()
+
 try:
     existing = api.collections()
     limits = api.system()["config"]["limits"]

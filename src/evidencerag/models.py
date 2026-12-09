@@ -136,6 +136,7 @@ class ChunkRecord(BaseModel):
 class User(BaseModel):
     user_id: str
     username: str
+    email: str | None = None  # None only for accounts created before e-mail sign-in existed
     created_at: str
 
 

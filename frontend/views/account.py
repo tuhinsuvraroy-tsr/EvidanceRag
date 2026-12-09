@@ -1,0 +1,62 @@
+"""Sign in (e-mail or username + password) or create an account (username + e-mail + password)."""
+
+from __future__ import annotations
+
+import api_client as api
+import streamlit as st
+import ui
+
+_, middle, _ = st.columns([1, 2, 1])
+with middle:
+    st.title("Welcome to EvidenceRAG")
+    st.markdown('<p class="er-subtitle">Sign in to ask questions about your documents. Your documents and chats '
+                "are private to your account.</p>", unsafe_allow_html=True)
+    try:
+        options = api.auth_options()
+    except api.ApiError as exc:
+        ui.show_api_error(exc)
+        st.stop()
+
+    modes = ["Sign in", "Create account"] if options["signup_open"] else ["Sign in"]
+    if st.session_state.get("auth_mode") not in modes:
+        st.session_state.auth_mode = "Sign in"
+    mode = st.segmented_control("Account", modes, key="auth_mode", label_visibility="collapsed") or "Sign in"
+
+    def signed_in(auth: dict) -> None:
+        st.session_state.auth = auth
+        st.session_state.setdefault("after_sign_in", "ask")
+        st.rerun()
+
+    if mode == "Create account":
+        with st.form("sign-up"):
+            username = st.text_input("Username", autocomplete="username",
+                                     help="3–32 characters: lowercase letters, digits, '.', '-' or '_'.")
+            email = st.text_input("E-mail", autocomplete="email", placeholder="you@example.com")
+            password = st.text_input("Password", type="password", help="At least 8 characters.",
+                                     autocomplete="new-password")
+            confirm = st.text_input("Confirm password", type="password", autocomplete="new-password")
+            code = (st.text_input("Sign-up code", type="password", help="Ask the owner of this deployment.")
+                    if options["signup_code_required"] else None)
+            if st.form_submit_button("Create account", type="primary", use_container_width=True):
+                if password != confirm:
+                    st.error("The passwords do not match.", icon=":material/error:")
+                else:
+                    try:
+                        signed_in(api.register(username, email, password, code))
+                    except api.ApiError as exc:
+                        ui.show_api_error(exc)
+        st.caption("Already have an account? Choose **Sign in** above.")
+    else:
+        with st.form("sign-in"):
+            login_name = st.text_input("E-mail or username", autocomplete="username")
+            password = st.text_input("Password", type="password", autocomplete="current-password")
+            if st.form_submit_button("Sign in", type="primary", use_container_width=True):
+                try:
+                    signed_in(api.login(login_name, password))
+                except api.ApiError as exc:
+                    ui.show_api_error(exc)
+        if options["signup_open"]:
+            st.caption("New here? Choose **Create account** above.")
+
+    st.caption("Your password is stored only as a salted hash. Do not upload confidential documents to a "
+               "public demo.")

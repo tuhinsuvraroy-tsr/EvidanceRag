@@ -24,8 +24,10 @@ def _iso(value: datetime) -> str:
 
 class AccountStore(Protocol):
     def count_users(self) -> int: ...
-    def create_user(self, user_id: str, username: str, password_hash: str) -> User | None: ...
-    def get_credentials(self, username: str) -> tuple[User, str] | None: ...
+    def create_user(self, user_id: str, username: str, email: str, password_hash: str) -> User | None: ...
+    def username_exists(self, username: str) -> bool: ...
+    def email_exists(self, email: str) -> bool: ...
+    def get_credentials(self, login: str) -> tuple[User, str] | None: ...  # login = username or e-mail
     def record_login(self, user_id: str) -> None: ...
     def create_session(self, token_hash: str, user_id: str, expires_at: datetime) -> None: ...
     def session_user(self, token_hash: str) -> User | None: ...
@@ -58,17 +60,27 @@ class InMemoryAccountStore:
         with self._lock:
             return len(self._users)
 
-    def create_user(self, user_id: str, username: str, password_hash: str) -> User | None:
+    def create_user(self, user_id: str, username: str, email: str, password_hash: str) -> User | None:
         with self._lock:
-            if username in self._users:
+            if self.username_exists(username) or self.email_exists(email):
                 return None
-            user = User(user_id=user_id, username=username, created_at=_iso(datetime.now(UTC)))
+            user = User(user_id=user_id, username=username, email=email, created_at=_iso(datetime.now(UTC)))
             self._users[username] = (user, password_hash)
             return user
 
-    def get_credentials(self, username: str) -> tuple[User, str] | None:
+    def username_exists(self, username: str) -> bool:
         with self._lock:
-            return self._users.get(username)
+            return username in self._users
+
+    def email_exists(self, email: str) -> bool:
+        with self._lock:
+            return any(u.email == email for u, _ in self._users.values())
+
+    def get_credentials(self, login: str) -> tuple[User, str] | None:
+        with self._lock:
+            if "@" in login:
+                return next(((u, h) for u, h in self._users.values() if u.email == login), None)
+            return self._users.get(login)
 
     def record_login(self, user_id: str) -> None:
         return None
@@ -150,7 +162,8 @@ class InMemoryAccountStore:
 
 
 def _user(row: dict) -> User:
-    return User(user_id=row["user_id"], username=row["username"], created_at=_iso(row["created_at"]))
+    return User(user_id=row["user_id"], username=row["username"], email=row["email"],
+                created_at=_iso(row["created_at"]))
 
 
 def _conversation(row: dict) -> Conversation:
@@ -168,21 +181,32 @@ class PostgresAccountStore:
         with self._pool.connection() as conn:
             return conn.execute("SELECT count(*) AS n FROM evidencerag.users").fetchone()["n"]
 
-    def create_user(self, user_id: str, username: str, password_hash: str) -> User | None:
+    def create_user(self, user_id: str, username: str, email: str, password_hash: str) -> User | None:
         with self._pool.connection() as conn:
             row = conn.execute(
-                """INSERT INTO evidencerag.users (user_id, username, password_hash) VALUES (%s, %s, %s)
-                   ON CONFLICT (username) DO NOTHING RETURNING user_id, username, created_at""",
-                (user_id, username, password_hash),
+                """INSERT INTO evidencerag.users (user_id, username, email, password_hash) VALUES (%s, %s, %s, %s)
+                   ON CONFLICT DO NOTHING RETURNING user_id, username, email, created_at""",
+                (user_id, username, email, password_hash),
             ).fetchone()
         return _user(row) if row else None
 
-    def get_credentials(self, username: str) -> tuple[User, str] | None:
+    def username_exists(self, username: str) -> bool:
         with self._pool.connection() as conn:
-            row = conn.execute(
-                "SELECT user_id, username, created_at, password_hash FROM evidencerag.users WHERE username=%s",
-                (username,),
-            ).fetchone()
+            return conn.execute("SELECT 1 FROM evidencerag.users WHERE username=%s", (username,)).fetchone() is not None
+
+    def email_exists(self, email: str) -> bool:
+        with self._pool.connection() as conn:
+            return conn.execute("SELECT 1 FROM evidencerag.users WHERE email=%s", (email,)).fetchone() is not None
+
+    def get_credentials(self, login: str) -> tuple[User, str] | None:
+        column = "email" if "@" in login else "username"
+        query = {
+            "email": "SELECT user_id, username, email, created_at, password_hash FROM evidencerag.users WHERE email=%s",
+            "username": "SELECT user_id, username, email, created_at, password_hash FROM evidencerag.users "
+                        "WHERE username=%s",
+        }[column]
+        with self._pool.connection() as conn:
+            row = conn.execute(query, (login,)).fetchone()
         return (_user(row), row["password_hash"]) if row else None
 
     def record_login(self, user_id: str) -> None:
@@ -199,7 +223,7 @@ class PostgresAccountStore:
     def session_user(self, token_hash: str) -> User | None:
         with self._pool.connection() as conn:
             row = conn.execute(
-                """SELECT u.user_id, u.username, u.created_at
+                """SELECT u.user_id, u.username, u.email, u.created_at
                    FROM evidencerag.sessions s JOIN evidencerag.users u USING (user_id)
                    WHERE s.token_hash=%s AND s.expires_at > now()""",
                 (token_hash,),

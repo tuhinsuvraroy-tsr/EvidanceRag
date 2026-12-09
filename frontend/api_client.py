@@ -80,12 +80,13 @@ def auth_options() -> dict:
     return _request("GET", "/api/auth/options").json()
 
 
-def login(username: str, password: str) -> dict:
-    return _request("POST", "/api/auth/login", json={"username": username, "password": password}).json()
+def login(login_name: str, password: str) -> dict:
+    """Sign in with a username or an e-mail address."""
+    return _request("POST", "/api/auth/login", json={"login": login_name, "password": password}).json()
 
 
-def register(username: str, password: str, signup_code: str | None = None) -> dict:
-    body = {"username": username, "password": password, "signup_code": signup_code or None}
+def register(username: str, email: str, password: str, signup_code: str | None = None) -> dict:
+    body = {"username": username, "email": email, "password": password, "signup_code": signup_code or None}
     return _request("POST", "/api/auth/register", json=body).json()
 
 

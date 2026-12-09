@@ -39,6 +39,11 @@ p, li, label, .stMarkdown { font-size: 0.97rem; line-height: 1.55; }
 .er-passage { font-size: 0.9rem; line-height: 1.55; color: var(--er-ink); white-space: pre-wrap; }
 .er-note { border-left: 3px solid var(--er-line); padding: 0.4rem 0.8rem; color: var(--er-muted);
   font-size: 0.88rem; margin: 0.6rem 0; }
+.er-lead { font-size: 1.08rem; line-height: 1.6; color: var(--er-muted); max-width: 760px; margin: -0.3rem 0 1.2rem 0; }
+.er-step { display: flex; gap: 0.75rem; align-items: flex-start; }
+.er-step-n { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 999px; background: var(--er-accent-soft);
+  color: var(--er-accent); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.er-step p { margin: 0.15rem 0 0 0; }
 :focus-visible { outline: 2px solid var(--er-accent) !important; outline-offset: 2px; }
 [data-testid="stSidebarNav"] a span { font-size: 0.95rem; }
 </style>
@@ -83,3 +88,23 @@ def header(title: str, subtitle: str) -> None:
 
 def show_api_error(exc: Exception) -> None:
     st.error(str(exc), icon=":material/error:")
+
+
+def go_to_account(mode: str, then: str) -> None:
+    """Open the sign-in page in ``mode`` ("Sign in" / "Create account"); return to page ``then`` afterwards."""
+    st.session_state.auth_mode = mode
+    st.session_state.after_sign_in = then
+    st.switch_page("views/account.py")
+
+
+def sign_in_prompt(action: str, then: str, key: str) -> None:
+    """Tell a guest that ``action`` needs an account, with buttons to sign in or sign up."""
+    with st.container(border=True):
+        st.markdown(f"**Please sign in or create an account to {esc(action)}.**")
+        st.caption("An account keeps your documents and chats private, and they are still there next time you "
+                   "sign in.")
+        left, right, _ = st.columns([1, 1, 2])
+        if left.button("Create account", type="primary", use_container_width=True, key=f"{key}-signup"):
+            go_to_account("Create account", then)
+        if right.button("Sign in", use_container_width=True, key=f"{key}-signin"):
+            go_to_account("Sign in", then)

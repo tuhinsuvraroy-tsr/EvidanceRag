@@ -176,7 +176,7 @@ class Settings(BaseSettings):
         if self.vector_backend == "pinecone":
             flows.append("Embedding vectors and chunk location metadata (no text) → Pinecone")
         if self.metadata_backend == "postgres":
-            flows.append("Original PDFs, extracted text, chunks, accounts (password hashes only) and chat history "
+            flows.append("Original PDFs, extracted text, chunks, accounts (username, e-mail, password hash) and chat history "
                          "→ your Postgres database (Neon)")
         return flows
 
