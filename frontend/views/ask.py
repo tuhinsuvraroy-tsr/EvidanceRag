@@ -6,8 +6,8 @@ import api_client as api
 import streamlit as st
 import ui
 
-ui.header("Ask your documents", "Answers are generated only from retrieved passages. Every sentence cites its evidence. "
-          "Your chats are saved to your account.")
+ui.header("Ask your documents", "Answers come only from passages found in your documents, and every sentence names "
+          "its source. Chats are saved to your account.", eyebrow="Ask")
 
 
 @st.dialog("Source page", width="large")
@@ -92,16 +92,19 @@ if messages and st.session_state.get("current") is None:
     st.session_state.current = {**messages[-1]["result"], "message_id": messages[-1]["message_id"]}
 
 with st.sidebar:
-    st.markdown("#### Your chats")
-    st.button("New chat", on_click=start_new_chat, use_container_width=True, type="primary" if conv_id else "secondary")
+    st.markdown('<p class="er-side-label">Chats</p>', unsafe_allow_html=True)
+    st.button("New chat", on_click=start_new_chat, use_container_width=True, icon=":material/add:")
     if not chats:
-        st.caption("Your questions and answers are saved here, so you can come back to them after signing in again.")
+        st.caption("Questions you ask are saved here, ready for next time.")
     for chat in chats:
-        title = chat["title"] if len(chat["title"]) <= 42 else chat["title"][:41] + "…"
+        title = chat["title"] if len(chat["title"]) <= 38 else chat["title"][:37] + "…"
+        active = chat["conv_id"] == conv_id
         st.button(title, key=f"chat-{chat['conv_id']}", on_click=open_chat, args=(chat["conv_id"],),
-                  use_container_width=True, disabled=chat["conv_id"] == conv_id,
+                  use_container_width=True, type="secondary" if active else "tertiary",
+                  icon=":material/chat_bubble:" if active else ":material/chat_bubble_outline:",
                   help=f"{chat['n_messages']} question(s) · last used {chat['updated_at'][:16].replace('T', ' ')} UTC")
-    if active_chat and st.button("Delete this chat…", use_container_width=True):
+    if active_chat and st.button("Delete this chat", use_container_width=True, type="tertiary",
+                                 icon=":material/delete_outline:"):
         confirm_delete_chat(active_chat)
 
 if msg := st.session_state.pop("chat_error", None):
@@ -186,7 +189,8 @@ labels_in_answer = {label for s in result["sentences"] for label in s["citations
 
 with answer_col:
     label, tone = ui.STATUS_LABELS.get(result["status"], (result["status"], "info"))
-    st.markdown(f"### {ui.esc(result['question'])}")
+    st.markdown(f'<p class="er-eyebrow">Answer</p><p class="er-question">{ui.esc(result["question"])}</p>',
+                unsafe_allow_html=True)
     st.markdown(ui.badge(label, tone), unsafe_allow_html=True)
     if result["sentences"]:
         parts = []
@@ -229,7 +233,7 @@ with answer_col:
                "numbers must appear in the cited text. This is not proof of correctness — open the source page to verify.")
 
 with evidence_col:
-    st.markdown("### Evidence")
+    st.markdown('<p class="er-eyebrow">Evidence</p>', unsafe_allow_html=True)
     st.caption("Ranked passages retrieved for this question. Scores rank passages; they are not probabilities.")
     if not result["evidence"]:
         st.markdown('<div class="er-note">No passages were retrieved.</div>', unsafe_allow_html=True)

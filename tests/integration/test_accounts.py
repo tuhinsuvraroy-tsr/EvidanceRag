@@ -234,3 +234,15 @@ def test_documents_from_before_accounts_can_be_claimed(app_client, services):
     assert services.documents.claim_unowned(user_id) == 1
     assert [d["doc_id"] for d in app_client.get("/api/documents").json()] == [legacy.doc_id]
     assert services.documents.claim_unowned(user_id) == 0
+
+
+def test_original_pdf_is_served_only_to_its_owner(app_client):
+    alice = sign_up(app_client, "alice")
+    bob = sign_up(app_client, "bob")
+    pdf = pf.research_paper_pdf()
+    doc_id = _upload(_as(app_client, alice), 'my "paper".pdf', pdf)["doc_id"]
+    response = app_client.get(f"/api/documents/{doc_id}/file")
+    assert response.status_code == 200 and response.content == pdf
+    assert response.headers["content-type"] == "application/pdf"
+    assert '"' not in response.headers["content-disposition"].split("filename=")[1].strip('"')
+    assert _as(app_client, bob).get(f"/api/documents/{doc_id}/file").status_code == 404

@@ -7,7 +7,8 @@ import pandas as pd
 import streamlit as st
 import ui
 
-ui.header("Evaluation", "Experiment runs from the evaluation framework. Every number shows its 95% bootstrap interval.")
+ui.header("Evaluation", "Experiment runs from the evaluation framework. Every number shows its 95% bootstrap "
+          "interval.", eyebrow="Measurement")
 
 try:
     runs = api.evaluation_runs()

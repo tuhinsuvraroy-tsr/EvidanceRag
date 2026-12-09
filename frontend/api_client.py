@@ -139,6 +139,11 @@ def reprocess(doc_id: str) -> dict:
     return _request("POST", f"/api/documents/{doc_id}/reprocess").json()
 
 
+def document_file(doc_id: str) -> bytes:
+    """The original uploaded PDF."""
+    return _request("GET", f"/api/documents/{doc_id}/file").content
+
+
 def page_text(doc_id: str, page: int) -> dict:
     return _request("GET", f"/api/documents/{doc_id}/pages/{page}").json()
 

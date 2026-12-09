@@ -6,11 +6,27 @@ import api_client as api
 import streamlit as st
 import ui
 
-_, middle, _ = st.columns([1, 2, 1])
+panel, middle = st.columns([1, 1.05], gap="large")
+with panel:
+    st.markdown(
+        f'<div class="er-auth-panel" data-enter="1">{ui.brand_mark(36)}'
+        '<p class="er-eyebrow" style="margin-top:1.2rem">Your research library</p>'
+        '<p class="er-auth-title">Every answer comes with the page it was taken from.</p>'
+        '<p class="er-meta">One account keeps your PDFs and your past questions together, visible only to you.</p>'
+        '<ul class="er-auth-list">'
+        "<li><b>01</b><span>Upload text-based PDFs, up to 10 at a time.</span></li>"
+        "<li><b>02</b><span>Ask across all of them, or pick a few.</span></li>"
+        "<li><b>03</b><span>Open the cited page to check any sentence.</span></li>"
+        "</ul></div>",
+        unsafe_allow_html=True,
+    )
 with middle:
-    st.title("Welcome to EvidenceRAG")
-    st.markdown('<p class="er-subtitle">Sign in to ask questions about your documents. Your documents and chats '
-                "are private to your account.</p>", unsafe_allow_html=True)
+    st.markdown('<div data-enter="2"><p class="er-eyebrow">Account</p></div>', unsafe_allow_html=True)
+    st.title("Welcome back" if st.session_state.get("auth_mode") != "Create account" else "Create your account")
+    creating = st.session_state.get("auth_mode") == "Create account"
+    st.markdown('<p class="er-subtitle">'
+                + ("Pick a username and add your e-mail. You can sign in with either." if creating
+                   else "Sign in with your e-mail or username.") + "</p>", unsafe_allow_html=True)
     try:
         options = api.auth_options()
     except api.ApiError as exc:

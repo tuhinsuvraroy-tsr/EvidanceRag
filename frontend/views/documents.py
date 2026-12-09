@@ -9,9 +9,28 @@ import pandas as pd
 import streamlit as st
 import ui
 
-ui.header("Documents", "Upload text-based PDFs. Each file is validated, extracted page by page, chunked and indexed.")
+ui.header("Your documents", "Upload text-based PDFs. Each file is checked, read page by page and indexed for "
+          "questions. Open any of them to read the original.", eyebrow="Library")
 
 COLLECTION_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+
+
+@st.dialog("Document", width="large")
+def view_pdf(doc: dict) -> None:
+    """The original PDF in an in-app viewer (scroll, zoom), with a download button."""
+    head, action = st.columns([3, 1], vertical_alignment="center")
+    pages = f" · {doc['page_count']} pages" if doc.get("page_count") else ""
+    head.markdown(f'<p class="er-question" style="margin:0">{ui.esc(doc["filename"])}</p>'
+                  f'<p class="er-mono-meta">{ui.esc(doc["collection"])}{pages} · '
+                  f'{doc["size_bytes"] / 1024:,.0f} KB</p>', unsafe_allow_html=True)
+    try:
+        data = api.document_file(doc["doc_id"])
+    except api.ApiError as exc:
+        ui.show_api_error(exc)
+        return
+    action.download_button("Download", data=data, file_name=doc["filename"], mime="application/pdf",
+                           use_container_width=True, icon=":material/download:")
+    st.pdf(data, height=720)
 
 
 @st.dialog("Delete document")
@@ -130,7 +149,7 @@ def document_table() -> None:
         # so a selection change needs a full-page rerun to show (or hide) the details.
         st.session_state.selected_doc = selected
         st.rerun(scope="app")
-    st.caption("Select a row to see details, reprocess or delete.")
+    st.caption("Select a document to open it, see its details, reprocess or delete it.")
 
 
 document_table()
@@ -163,7 +182,10 @@ if selected:
                 st.json({"doc_id": doc["doc_id"], "collection": doc["collection"], "sha256": doc["sha256"],
                          "chunking": doc["chunk_config"], "embedder": doc["embedding_fingerprint"],
                          "timings_ms": doc["timings"], "updated_at": doc["updated_at"]})
-            a1, a2, _ = st.columns([1, 1, 3])
+            a0, a1, a2, _ = st.columns([1.1, 1, 1, 2])
+            if a0.button("Open PDF", type="primary", use_container_width=True, icon=":material/picture_as_pdf:",
+                         disabled=doc["status"] == "deleting"):
+                view_pdf(doc)
             if a1.button("Reprocess", use_container_width=True,
                          disabled=doc["status"] in ("pending", "processing", "deleting")):
                 try:

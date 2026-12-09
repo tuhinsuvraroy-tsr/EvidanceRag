@@ -283,6 +283,16 @@ def create_app(services: AppServices | None = None, settings: Settings | None = 
         background.add_task(_process_in_background, [doc_id])
         return doc
 
+    @app.get("/api/documents/{doc_id}/file")
+    def document_file(doc_id: DOC_ID, user: User = Depends(current_user)) -> Response:
+        doc = owned(doc_id, user)
+        safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", doc.filename)[:120] or "document.pdf"
+        return Response(content=svc().documents.original_pdf(doc_id), media_type="application/pdf", headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+        })
+
     @app.get("/api/documents/{doc_id}/pages/{page_number}")
     def get_page(doc_id: DOC_ID, page_number: int, user: User = Depends(current_user)) -> PageResponse:
         owned(doc_id, user)

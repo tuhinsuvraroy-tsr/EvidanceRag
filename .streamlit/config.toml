@@ -1,10 +1,25 @@
+# Palette "Candy on black" + Geist / Geist Mono (see frontend/ui.py for the full design system).
 [theme]
-base = "light"
-primaryColor = "#1d5c63"
-backgroundColor = "#f7f8f9"
-secondaryBackgroundColor = "#eef1f3"
-textColor = "#1f2933"
-font = "sans-serif"
+base = "dark"
+primaryColor = "#93f1f7"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#0d0d0d"
+textColor = "#f4f4f2"
+linkColor = "#93f1f7"
+borderColor = "#1e1e1e"
+showWidgetBorder = true
+baseRadius = "10px"
+buttonRadius = "8px"
+font = "Geist, system-ui, -apple-system, 'Segoe UI', sans-serif"
+headingFont = "Geist, system-ui, -apple-system, 'Segoe UI', sans-serif"
+codeFont = "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
+headingFontWeights = 500
+showSidebarBorder = true
+
+[theme.sidebar]
+backgroundColor = "#060606"
+secondaryBackgroundColor = "#101010"
+borderColor = "#1a1a1a"
 
 [server]
 maxUploadSize = 20  # keep equal to EVIDENCERAG_MAX_UPLOAD_MB

@@ -78,6 +78,14 @@ class DocumentService:
         self.get(doc_id)
         return self._repo.get_pages(doc_id)
 
+    def original_pdf(self, doc_id: str) -> bytes:
+        """The uploaded file exactly as received (for the in-app viewer and download)."""
+        self.get(doc_id)
+        data = self._repo.get_pdf(doc_id)
+        if data is None:
+            raise NotFound("Original file not available.")
+        return data
+
     def render_page(self, doc_id: str, page_number: int, *, zoom: float = 1.5) -> bytes:
         """Render one page of the stored original PDF to PNG (citation navigation)."""
         doc = self.get(doc_id)

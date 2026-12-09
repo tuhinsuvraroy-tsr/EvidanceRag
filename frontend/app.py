@@ -21,8 +21,9 @@ import api_client as api  # noqa: E402
 import ui  # noqa: E402
 
 st.set_page_config(page_title="EvidenceRAG", page_icon=":material/fact_check:", layout="wide",
-                   initial_sidebar_state="expanded")
+                   initial_sidebar_state="auto")
 ui.apply_style()
+ui.opening_animation()
 
 SOURCE_URL = os.environ.get("EVIDENCERAG_SOURCE_URL")
 # AGPL-3.0 §13: users interacting with the app over a network must be offered its source code.
@@ -52,14 +53,19 @@ else:
 navigation = st.navigation(list(pages.values()))
 
 with st.sidebar:
-    st.markdown("### EvidenceRAG")
-    st.caption("Evidence-grounded answers from your PDFs, with page-level citations.")
+    st.markdown(f'<div class="er-brand">{ui.brand_mark(30)}<span class="er-brand-name">Evidence<span>RAG</span>'
+                "</span></div>", unsafe_allow_html=True)
+    st.caption("Answers from your PDFs, each sentence tied to the page it came from.")
     if user:
-        who, out = st.columns([3, 2], vertical_alignment="center")
-        who.markdown(f"Signed in as **{ui.esc(user['username'])}**")
-        out.button("Sign out", on_click=sign_out, use_container_width=True)
+        st.markdown('<p class="er-side-label">Account</p>', unsafe_allow_html=True)
+        initial = ui.esc(user["username"][:1].upper())
+        st.markdown(f'<div class="er-user"><span class="er-avatar">{initial}</span><div>'
+                    f'<div class="er-user-name">{ui.esc(user["username"])}</div>'
+                    f'<div class="er-user-mail">{ui.esc(user.get("email") or "")}</div></div></div>',
+                    unsafe_allow_html=True)
+        st.button("Sign out", on_click=sign_out, use_container_width=True)
     else:
-        st.caption("You are browsing as a guest.")
+        st.markdown('<p class="er-side-label">Guest</p>', unsafe_allow_html=True)
         if st.button("Sign in or create account", type="primary", use_container_width=True):
             st.switch_page(pages["account"])
     st.caption(LICENCE_NOTE)

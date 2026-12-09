@@ -6,8 +6,8 @@ import api_client as api
 import streamlit as st
 import ui
 
-ui.header("System & privacy", "What this deployment runs, where your data goes, and whether the stores are consistent. "
-          "Counts below are for your account only.")
+ui.header("System and privacy", "What this deployment runs, where your data goes, and whether the stores are consistent. "
+          "Counts below are for your account only.", eyebrow="System")
 
 try:
     info = api.system()
@@ -25,6 +25,7 @@ c4.metric("Collections", counts["collections"])
 st.markdown("#### Where your data goes")
 for flow in info["config"]["external_data_flows"]:
     st.markdown(f"- {ui.esc(flow)}")
+st.markdown("- Your browser loads the interface fonts (Geist) from Google Fonts")
 st.markdown('<div class="er-note">Documents are treated as untrusted input. Text inside documents is never followed '
             "as instructions, but prompt injection cannot be ruled out entirely. Do not upload confidential documents "
             "to a public demo deployment.</div>", unsafe_allow_html=True)

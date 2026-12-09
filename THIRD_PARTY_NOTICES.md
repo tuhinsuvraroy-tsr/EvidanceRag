@@ -59,6 +59,7 @@ project is AGPL: Artifex requires server-deployed applications that use it to pu
 | rpds-py | 2026.9.1 | MIT |
 | starlette | 1.10.0 | BSD-3-Clause |
 | streamlit | 1.68.0 | Apache-2.0 |
+| streamlit-pdf | 2.1.0 | Apache-2.0 (bundles PDF.js, Apache-2.0) |
 | tabulate | 0.10.0 | MIT |
 | typing-inspection | 0.4.5 | MIT |
 | typing_extensions | 4.16.0 | PSF-2.0 |
@@ -66,3 +67,8 @@ project is AGPL: Artifex requires server-deployed applications that use it to pu
 | urllib3 | 2.8.0 | MIT |
 | uvicorn | 0.56.0 | BSD-3-Clause |
 | websockets | 17.4 | BSD-3-Clause |
+
+## Fonts
+
+The UI uses the Geist and Geist Mono typefaces (SIL Open Font License 1.1), loaded by the visitor's browser from
+Google Fonts; they are not distributed with this repository.
